@@ -175,3 +175,56 @@ export async function deleteProjectRecord(projectId: string): Promise<void> {
     method: 'DELETE',
   });
 }
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+export async function uploadImageFile(file: File): Promise<{
+  id: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+}> {
+  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+    throw new Error('Please choose a JPEG, PNG, WebP, or GIF image.');
+  }
+  if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('Image must be between 1 byte and 5 MB.');
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': file.type,
+  };
+  if (sessionToken) {
+    headers.Authorization = `Bearer ${sessionToken}`;
+  }
+
+  const res = await fetch('/api/images', {
+    method: 'POST',
+    headers,
+    body: file,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    id?: string;
+    url?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+  };
+
+  if (!res.ok || !data.url || !data.id) {
+    throw new Error(data.error || `Image upload failed (${res.status})`);
+  }
+
+  return {
+    id: data.id,
+    url: data.url,
+    mimeType: data.mimeType || file.type,
+    sizeBytes: data.sizeBytes || file.size,
+  };
+}

@@ -29,6 +29,10 @@ import {
 } from '../lib/apiClient';
 import { PlaceSearchInput, ResolvedPlaceLocation } from './PlaceSearchInput';
 import { ArchImage } from './ArchImage';
+import {
+  MultiImageUploadField,
+  SingleImageUploadField,
+} from './ImageUploadField';
 
 interface CreatorWorkspaceProps {
   user: AuthUser | null;
@@ -109,7 +113,6 @@ export function CreatorWorkspace({
   const [projectForm, setProjectForm] =
     useState<ProjectFormInput>(DEFAULT_PROJECT_FORM);
   const [materialsText, setMaterialsText] = useState('');
-  const [galleryText, setGalleryText] = useState('');
   const [savingProject, setSavingProject] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -141,7 +144,6 @@ export function CreatorWorkspace({
     setEditingProjectId(null);
     setProjectForm(DEFAULT_PROJECT_FORM);
     setMaterialsText('');
-    setGalleryText('');
     setFormError(null);
     setDrawerOpen(true);
   };
@@ -166,7 +168,6 @@ export function CreatorWorkspace({
       published: project.published,
     });
     setMaterialsText(project.materials.join(', '));
-    setGalleryText(project.galleryUrls.join('\n'));
     setFormError(null);
     setDrawerOpen(true);
   };
@@ -254,14 +255,15 @@ export function CreatorWorkspace({
         .filter(Boolean)
         .slice(0, FIELD_LIMITS.maxMaterials);
 
-      const galleryUrls = galleryText
-        .split('\n')
-        .map((u) => u.trim())
-        .filter(Boolean)
-        .slice(0, FIELD_LIMITS.maxGalleryUrls);
-
       const saved = await saveProjectRecord(
-        { ...projectForm, materials, galleryUrls },
+        {
+          ...projectForm,
+          materials,
+          galleryUrls: projectForm.galleryUrls.slice(
+            0,
+            FIELD_LIMITS.maxGalleryUrls
+          ),
+        },
         editingProjectId ?? undefined
       );
       onProjectSaved(saved, Boolean(editingProjectId));
@@ -541,21 +543,14 @@ export function CreatorWorkspace({
             </label>
           </div>
 
-          <label className="block">
-            <span className="text-xs text-[#9A968F]">
-              Avatar Image URL (optional HTTPS)
-            </span>
-            <input
-              type="url"
-              maxLength={FIELD_LIMITS.avatarUrlMax}
-              value={profileForm.avatarUrl}
-              onChange={(e) =>
-                setProfileForm((p) => ({ ...p, avatarUrl: e.target.value }))
-              }
-              placeholder="https://..."
-              className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
-            />
-          </label>
+          <SingleImageUploadField
+            label="Profile Avatar"
+            aspect="square"
+            value={profileForm.avatarUrl ?? ''}
+            onChange={(url) =>
+              setProfileForm((p) => ({ ...p, avatarUrl: url }))
+            }
+          />
 
           <label className="block">
             <span className="text-xs text-[#9A968F]">Short Bio</span>
@@ -961,37 +956,29 @@ export function CreatorWorkspace({
                 />
               </label>
 
-              <label className="block">
-                <span className="text-xs text-[#9A968F]">
-                  Cover Image URL (HTTPS)
-                </span>
-                <input
-                  type="url"
-                  maxLength={FIELD_LIMITS.coverImageUrlMax}
-                  value={projectForm.coverImageUrl}
-                  onChange={(e) =>
-                    setProjectForm((p) => ({
-                      ...p,
-                      coverImageUrl: e.target.value,
-                    }))
-                  }
-                  placeholder="https://..."
-                  className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
-                />
-              </label>
+              <SingleImageUploadField
+                label="Cover Image"
+                aspect="landscape"
+                value={projectForm.coverImageUrl}
+                onChange={(url) =>
+                  setProjectForm((p) => ({
+                    ...p,
+                    coverImageUrl: url,
+                  }))
+                }
+              />
 
-              <label className="block">
-                <span className="text-xs text-[#9A968F]">
-                  Additional Gallery URLs (one HTTPS URL per line, max 6)
-                </span>
-                <textarea
-                  rows={2}
-                  value={galleryText}
-                  onChange={(e) => setGalleryText(e.target.value)}
-                  placeholder="https://..."
-                  className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2 text-xs text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
-                />
-              </label>
+              <MultiImageUploadField
+                label="Project Gallery"
+                maxImages={FIELD_LIMITS.maxGalleryUrls}
+                values={projectForm.galleryUrls}
+                onChange={(urls) =>
+                  setProjectForm((p) => ({
+                    ...p,
+                    galleryUrls: urls,
+                  }))
+                }
+              />
 
               <label className="flex items-center gap-2.5 text-xs text-[#F4F2EE]">
                 <input

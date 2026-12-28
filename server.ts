@@ -125,6 +125,142 @@ app.get('/api/health', (_req, res) => {
 });
 
 // -----------------------------------------------------------------------------
+// Image Uploads (stored as BLOBs in SQLite, magic-byte validated, no SVG/HTML)
+// -----------------------------------------------------------------------------
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+function detectImageMimeType(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // GIF: GIF87a or GIF89a
+  const header6 = buf.subarray(0, 6).toString('ascii');
+  if (header6 === 'GIF87a' || header6 === 'GIF89a') {
+    return 'image/gif';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+app.post(
+  '/api/images',
+  requireAuth,
+  express.raw({
+    type: () => true,
+    limit: MAX_IMAGE_BYTES,
+  }),
+  (req: AuthedRequest, res: Response) => {
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length === 0) {
+      res.status(400).json({ error: 'No image data received.' });
+      return;
+    }
+    if (body.length > MAX_IMAGE_BYTES) {
+      res.status(413).json({ error: 'Image must be 5 MB or smaller.' });
+      return;
+    }
+
+    const mimeType = detectImageMimeType(body);
+    if (!mimeType) {
+      res.status(400).json({
+        error: 'Unsupported image format. Please upload a JPEG, PNG, WebP, or GIF image.',
+      });
+      return;
+    }
+
+    const id = `img-${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO images (id, owner_id, mime_type, size_bytes, data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(id, req.user!.id, mimeType, body.length, body, now);
+
+    res.status(201).json({
+      id,
+      url: `/api/images/${id}`,
+      mimeType,
+      sizeBytes: body.length,
+    });
+  }
+);
+
+app.get('/api/images/:id', (req, res) => {
+  const imageId = String(req.params.id);
+  if (!/^img-[a-z0-9-]+$/.test(imageId)) {
+    res.status(400).json({ error: 'Invalid image ID.' });
+    return;
+  }
+
+  const row = db
+    .prepare('SELECT mime_type, data FROM images WHERE id = ?')
+    .get(imageId) as { mime_type: string; data: Uint8Array } | undefined;
+
+  if (!row) {
+    res.status(404).json({ error: 'Image not found.' });
+    return;
+  }
+
+  res.setHeader('Content-Type', row.mime_type);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.send(Buffer.from(row.data));
+});
+
+app.delete(
+  '/api/images/:id',
+  requireAuth,
+  (req: AuthedRequest, res: Response) => {
+    const imageId = String(req.params.id);
+    if (!/^img-[a-z0-9-]+$/.test(imageId)) {
+      res.status(400).json({ error: 'Invalid image ID.' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT owner_id FROM images WHERE id = ?')
+      .get(imageId) as { owner_id: string } | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Image not found.' });
+      return;
+    }
+    if (existing.owner_id !== req.user!.id) {
+      res.status(403).json({ error: 'You can only delete your own images.' });
+      return;
+    }
+
+    db.prepare('DELETE FROM images WHERE id = ? AND owner_id = ?').run(
+      imageId,
+      req.user!.id
+    );
+    res.json({ ok: true });
+  }
+);
+
+// -----------------------------------------------------------------------------
 // Authentication (Email & Password with scrypt + hashed Bearer session tokens)
 // -----------------------------------------------------------------------------
 app.post('/api/auth/register', (req, res) => {

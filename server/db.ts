@@ -90,6 +90,18 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_projects_user_id ON projects(user_id);
+
+  CREATE TABLE IF NOT EXISTS images (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_images_owner_id ON images(owner_id);
 `);
 
 export function hashPassword(password: string): string {
@@ -135,6 +147,7 @@ export function sanitizeUrl(raw: unknown, maxLen: number): string {
   const trimmed = raw.trim().slice(0, maxLen);
   if (!trimmed) return '';
   if (trimmed.startsWith('/src/assets/images/')) return trimmed;
+  if (/^\/api\/images\/[a-z0-9-]+$/.test(trimmed)) return trimmed;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
