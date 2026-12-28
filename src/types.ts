@@ -16,6 +16,12 @@ export type WorldRegion =
 
 export type AppView = 'explore' | 'map' | 'architects' | 'studio';
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  role: string;
+}
+
 export interface StudioProfile {
   id: string;
   ownerId: string;
@@ -28,8 +34,8 @@ export interface StudioProfile {
   websiteUrl?: string;
   avatarUrl?: string;
   foundedYear?: number;
-  createdAt?: unknown;
-  updatedAt?: unknown;
+  createdAt?: string;
+  updatedAt?: string;
   isSeededPreview?: boolean;
 }
 
@@ -53,16 +59,9 @@ export interface ProjectRecord {
   coverImageUrl: string;
   galleryUrls: string[];
   published: boolean;
-  createdAt?: unknown;
-  updatedAt?: unknown;
+  createdAt?: string;
+  updatedAt?: string;
   isSeededPreview?: boolean;
-}
-
-export interface BookmarkRecord {
-  id: string;
-  userId: string;
-  projectId: string;
-  createdAt?: unknown;
 }
 
 export interface ProjectFilters {
@@ -96,7 +95,6 @@ export const REGION_OPTIONS: WorldRegion[] = [
   'Middle East & Africa',
 ];
 
-// Synced verbatim with firebase-blueprint.json bounds
 export const FIELD_LIMITS = {
   studioNameMax: 100,
   leadArchitectMax: 100,

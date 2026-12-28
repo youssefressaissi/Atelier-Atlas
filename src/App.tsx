@@ -1,25 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  User,
-} from 'firebase/auth';
 import { ArrowUpRight, Compass, MapPin } from 'lucide-react';
 import {
   AppView,
+  AuthUser,
   ProjectFilters,
   ProjectRecord,
   StudioProfile,
 } from './types';
-import { auth, googleProvider, testConnection } from './lib/firebase';
 import {
-  fetchMyProjects,
+  fetchMyWorkspace,
   fetchPublishedProjects,
   fetchPublicStudios,
-  fetchStudioById,
-  upsertArchitectAccount,
-} from './lib/firestoreService';
+  loginArchitect,
+  logoutArchitect,
+  registerArchitect,
+} from './lib/apiClient';
 import {
   HERO_IMAGE_URL,
   SHOWCASE_PROJECTS,
@@ -42,16 +37,17 @@ interface ToastState {
 function AtelierAtlasApp() {
   const [activeView, setActiveView] = useState<AppView>('explore');
 
-  // Auth & architect account state
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  // Auth & architect account state (session token lives in JS memory only)
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authReady] = useState(true);
   const [myStudio, setMyStudio] = useState<StudioProfile | null>(null);
   const [myProjects, setMyProjects] = useState<ProjectRecord[]>([]);
   const [autoOpenProjectForm, setAutoOpenProjectForm] = useState(false);
 
-  // Live Firestore collections blended with curated editorial monographs
+  // Live SQLite catalog (falls back to bundled showcase data if API unavailable)
   const [liveProjects, setLiveProjects] = useState<ProjectRecord[]>([]);
   const [liveStudios, setLiveStudios] = useState<StudioProfile[]>([]);
+  const [apiLoaded, setApiLoaded] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
 
   // Selection, filtering, modals
@@ -80,19 +76,24 @@ function AtelierAtlasApp() {
     []
   );
 
-  // Validate Firestore connectivity & fetch public discovery catalog
+  // Fetch public discovery catalog from local SQLite API
   useEffect(() => {
     let active = true;
-    void testConnection();
 
     Promise.all([fetchPublishedProjects(), fetchPublicStudios()])
       .then(([projects, studios]) => {
         if (!active) return;
         setLiveProjects(projects);
         setLiveStudios(studios);
+        setApiLoaded(true);
+        if (projects.length > 0) {
+          setSelectedProjectId((prev) =>
+            prev && projects.some((p) => p.id === prev) ? prev : projects[0].id
+          );
+        }
       })
       .catch((err) => {
-        console.error('Unable to load public Firestore catalog:', err);
+        console.error('Unable to load catalog from local API:', err);
       })
       .finally(() => {
         if (active) setLoadingCatalog(false);
@@ -103,49 +104,13 @@ function AtelierAtlasApp() {
     };
   }, []);
 
-  // Auth listener & architect studio loader
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (!nextUser) {
-        setMyStudio(null);
-        setMyProjects([]);
-        return;
-      }
-
-      if (nextUser.email && nextUser.emailVerified) {
-        void upsertArchitectAccount(nextUser.email).catch((err) =>
-          console.error('Account sync skipped:', err)
-        );
-      }
-
-      Promise.all([
-        fetchStudioById(nextUser.uid),
-        fetchMyProjects(nextUser.uid),
-      ])
-        .then(([studio, projects]) => {
-          setMyStudio(studio);
-          setMyProjects(projects);
-        })
-        .catch((err) => {
-          console.error('Failed to load architect workspace:', err);
-        });
-    });
-
-    return unsubscribe;
-  }, []);
-
-  // Merge live Firestore projects ahead of curated showcase monographs (no duplicates)
   const allProjects = useMemo(() => {
-    const ids = new Set(liveProjects.map((p) => p.id));
-    return [...liveProjects, ...SHOWCASE_PROJECTS.filter((p) => !ids.has(p.id))];
-  }, [liveProjects]);
+    return apiLoaded ? liveProjects : SHOWCASE_PROJECTS;
+  }, [apiLoaded, liveProjects]);
 
   const allStudios = useMemo(() => {
-    const ids = new Set(liveStudios.map((s) => s.id));
-    return [...liveStudios, ...SHOWCASE_STUDIOS.filter((s) => !ids.has(s.id))];
-  }, [liveStudios]);
+    return apiLoaded ? liveStudios : SHOWCASE_STUDIOS;
+  }, [apiLoaded, liveStudios]);
 
   const filteredProjects = useMemo(() => {
     const q = filters.searchQuery.trim().toLowerCase();
@@ -168,33 +133,44 @@ function AtelierAtlasApp() {
     return new Set(allProjects.map((p) => p.country)).size;
   }, [allProjects]);
 
-  const handleSignIn = useCallback(async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Signed in with Google.', 'success');
-    } catch (err) {
-      console.error('Sign-in failed:', err);
-      showToast('Sign-in canceled or unavailable.', 'error');
-    }
-  }, [showToast]);
+  const handleLogin = useCallback(
+    async (email: string, password: string) => {
+      await loginArchitect(email, password);
+      const workspace = await fetchMyWorkspace();
+      setUser(workspace.user);
+      setMyStudio(workspace.studio);
+      setMyProjects(workspace.myProjects);
+      showToast('Signed in to your studio workspace.', 'success');
+    },
+    [showToast]
+  );
+
+  const handleRegister = useCallback(
+    async (email: string, password: string) => {
+      const res = await registerArchitect(email, password);
+      setUser(res.user);
+      setMyStudio(null);
+      setMyProjects([]);
+      showToast('Architect account created.', 'success');
+    },
+    [showToast]
+  );
 
   const handleSignOut = useCallback(async () => {
-    await signOut(auth);
+    await logoutArchitect();
+    setUser(null);
+    setMyStudio(null);
+    setMyProjects([]);
     showToast('Signed out.', 'success');
     setActiveView('explore');
   }, [showToast]);
 
   const handlePrimaryAction = useCallback(() => {
-    if (!user) {
-      setActiveView('studio');
-      void handleSignIn();
-      return;
-    }
     setActiveView('studio');
-    if (myStudio) {
+    if (user && myStudio) {
       setAutoOpenProjectForm(true);
     }
-  }, [user, myStudio, handleSignIn]);
+  }, [user, myStudio]);
 
   const handleOpenStudioById = useCallback(
     (studioId: string) => {
@@ -667,7 +643,8 @@ function AtelierAtlasApp() {
               authReady={authReady}
               studio={myStudio}
               myProjects={myProjects}
-              onSignIn={handleSignIn}
+              onLogin={handleLogin}
+              onRegister={handleRegister}
               onSignOut={handleSignOut}
               onStudioSaved={handleStudioSaved}
               onProjectSaved={handleProjectSaved}

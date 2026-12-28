@@ -1,5 +1,4 @@
 import React, { FormEvent, useEffect, useState } from 'react';
-import { User } from 'firebase/auth';
 import {
   Edit3,
   Loader2,
@@ -10,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AuthUser,
   DISCIPLINE_OPTIONS,
   FIELD_LIMITS,
   ProjectRecord,
@@ -26,16 +26,17 @@ import {
   saveProjectRecord,
   saveStudioProfile,
   StudioFormInput,
-} from '../lib/firestoreService';
+} from '../lib/apiClient';
 import { PlaceSearchInput, ResolvedPlaceLocation } from './PlaceSearchInput';
 import { ArchImage } from './ArchImage';
 
 interface StudioWorkspaceProps {
-  user: User | null;
+  user: AuthUser | null;
   authReady: boolean;
   studio: StudioProfile | null;
   myProjects: ProjectRecord[];
-  onSignIn: () => Promise<void>;
+  onLogin: (email: string, password: string) => Promise<void>;
+  onRegister: (email: string, password: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onStudioSaved: (studio: StudioProfile) => void;
   onProjectSaved: (project: ProjectRecord, isEdit: boolean) => void;
@@ -68,7 +69,8 @@ export function StudioWorkspace({
   authReady,
   studio,
   myProjects,
-  onSignIn,
+  onLogin,
+  onRegister,
   onSignOut,
   onStudioSaved,
   onProjectSaved,
@@ -77,7 +79,11 @@ export function StudioWorkspace({
   autoOpenProjectForm = false,
   onConsumeAutoOpen,
 }: StudioWorkspaceProps) {
-  const [signingIn, setSigningIn] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Studio profile form state
   const [studioForm, setStudioForm] = useState<StudioFormInput>({
@@ -119,14 +125,8 @@ export function StudioWorkspace({
         avatarUrl: studio.avatarUrl ?? '',
         foundedYear: studio.foundedYear ?? 2020,
       });
-    } else if (user) {
-      setStudioForm((prev) => ({
-        ...prev,
-        leadArchitect: prev.leadArchitect || user.displayName || '',
-        avatarUrl: prev.avatarUrl || user.photoURL || '',
-      }));
     }
-  }, [studio, user]);
+  }, [studio]);
 
   useEffect(() => {
     if (autoOpenProjectForm && studio) {
@@ -186,7 +186,7 @@ export function StudioWorkspace({
     setSavingStudio(true);
     setFormError(null);
     try {
-      const saved = await saveStudioProfile(studioForm, !studio);
+      const saved = await saveStudioProfile(studioForm);
       onStudioSaved(saved);
       setEditingProfile(false);
       onToast(
@@ -222,7 +222,6 @@ export function StudioWorkspace({
         .slice(0, FIELD_LIMITS.maxGalleryUrls);
 
       const saved = await saveProjectRecord(
-        studio,
         { ...projectForm, materials, galleryUrls },
         editingProjectId ?? undefined
       );
@@ -267,29 +266,138 @@ export function StudioWorkspace({
     );
   }
 
+  const handleAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    const email = authEmail.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+    if (authMode === 'register' && authPassword.length < 8) {
+      setAuthError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (!authPassword) {
+      setAuthError('Please enter your password.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      if (authMode === 'register') {
+        await onRegister(email, authPassword);
+      } else {
+        await onLogin(email, authPassword);
+      }
+      setAuthPassword('');
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Authentication failed.'
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
   // Signed-out state
   if (!user) {
     return (
-      <section className="mx-auto max-w-xl py-20 text-center">
-        <p className="text-xs text-[#C9A96E]">Architect Portal</p>
-        <h2 className="mt-3 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
-          Pin your studio&apos;s work on the world map
-        </h2>
-        <p className="mt-4 text-sm leading-relaxed text-[#9A968F]">
-          Sign in with Google to claim your studio profile, search exact project locations with live autocomplete, and publish monographs directly into the global Atelier Atlas archive.
-        </p>
-        <button
-          type="button"
-          disabled={signingIn}
-          onClick={() => {
-            setSigningIn(true);
-            void onSignIn().finally(() => setSigningIn(false));
-          }}
-          className="mt-8 inline-flex items-center justify-center gap-2 bg-[#C9A96E] px-7 py-3 text-xs font-medium text-[#080808] transition-colors hover:bg-[#D8BA82] disabled:opacity-60"
-        >
-          {signingIn && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          Continue with Google
-        </button>
+      <section className="mx-auto max-w-md py-16">
+        <div className="text-center">
+          <p className="text-xs text-[#C9A96E]">Architect Portal</p>
+          <h2 className="mt-3 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
+            Pin your studio&apos;s work on the world map
+          </h2>
+          <p className="mt-4 text-sm leading-relaxed text-[#9A968F]">
+            Sign in or create a local architect account to manage your studio profile and publish monographs directly to the Atelier Atlas SQLite database.
+          </p>
+        </div>
+
+        <div className="mt-8 border border-white/[0.1] bg-[#0D0D0F] p-6 sm:p-8">
+          <div className="flex border-b border-white/[0.09] pb-4 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setAuthError(null);
+              }}
+              className={`mr-6 pb-1 transition-colors ${
+                authMode === 'login'
+                  ? 'border-b border-[#C9A96E] font-medium text-[#F4F2EE]'
+                  : 'text-[#9A968F] hover:text-[#F4F2EE]'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('register');
+                setAuthError(null);
+              }}
+              className={`pb-1 transition-colors ${
+                authMode === 'register'
+                  ? 'border-b border-[#C9A96E] font-medium text-[#F4F2EE]'
+                  : 'text-[#9A968F] hover:text-[#F4F2EE]'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+
+          {authError && (
+            <div className="mt-5 border border-red-400/30 bg-[#1B1112] px-4 py-3 text-xs text-red-200">
+              {authError}
+            </div>
+          )}
+
+          <form onSubmit={handleAuthSubmit} className="mt-6 space-y-5">
+            <label className="block">
+              <span className="text-xs text-[#9A968F]">Email Address</span>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                placeholder="architect@studio.com"
+                className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs text-[#9A968F]">
+                Password{authMode === 'register' ? ' (min 8 characters)' : ''}
+              </span>
+              <input
+                type="password"
+                required
+                autoComplete={
+                  authMode === 'register' ? 'new-password' : 'current-password'
+                }
+                minLength={authMode === 'register' ? 8 : 1}
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                placeholder="••••••••"
+                className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="flex w-full items-center justify-center gap-2 bg-[#C9A96E] px-6 py-3 text-xs font-medium text-[#080808] transition-colors hover:bg-[#D8BA82] disabled:opacity-60"
+            >
+              {authSubmitting && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              {authMode === 'register'
+                ? 'Create Architect Account'
+                : 'Sign In to Studio'}
+            </button>
+          </form>
+        </div>
       </section>
     );
   }

@@ -1,6 +1,6 @@
 import React, { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, MapPin, Search } from 'lucide-react';
-import { inferRegionFromCoords } from '../lib/firestoreService';
+import { inferRegionFromCoords } from '../lib/apiClient';
 import { WorldRegion } from '../types';
 
 export interface ResolvedPlaceLocation {
