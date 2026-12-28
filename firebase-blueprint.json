@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "Studio": {
+      "title": "Studio",
+      "description": "Public interior architecture studio profile displayed in the collective directory and attached to project monographs. Contains zero private PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning architect.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studioName": {
+          "type": "string",
+          "description": "Public name of the architecture or interior design studio.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "leadArchitect": {
+          "type": "string",
+          "description": "Lead architect or principal designer name.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "city": {
+          "type": "string",
+          "description": "Primary studio city.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "description": "Primary studio country.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "discipline": {
+          "type": "string",
+          "description": "Primary interior design focus.",
+          "enum": ["Residential", "Hospitality", "Retail", "Cultural", "Workspace", "Multidisciplinary"]
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short studio philosophy and practice description.",
+          "maxLength": 800
+        },
+        "websiteUrl": {
+          "type": "string",
+          "description": "Optional public HTTPS website URL.",
+          "maxLength": 300
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional public portrait or studio mark URL.",
+          "maxLength": 500
+        },
+        "foundedYear": {
+          "type": "integer",
+          "description": "Year the studio was founded."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["ownerId", "studioName", "leadArchitect", "city", "country", "discipline", "bio", "createdAt", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private owner-only account document storing PII isolated from public studio profiles.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["architect"]
+        },
+        "onboardedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "role", "onboardedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "An interior architecture monograph pinned to real-world coordinates on the interactive world map.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studioId": {
+          "type": "string",
+          "description": "Document ID of the associated public studio.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studioName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "typology": {
+          "type": "string",
+          "enum": ["Residential", "Hospitality", "Retail", "Cultural", "Workspace"]
+        },
+        "year": {
+          "type": "integer"
+        },
+        "areaSqm": {
+          "type": "integer"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "region": {
+          "type": "string",
+          "enum": ["Europe", "Asia-Pacific", "North America", "Latin America", "Middle East & Africa"]
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "addressLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1400
+        },
+        "materials": {
+          "type": "array",
+          "description": "Bounded list of up to 8 primary materials."
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "galleryUrls": {
+          "type": "array",
+          "description": "Bounded list of up to 6 gallery image URLs."
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "studioId",
+        "studioName",
+        "title",
+        "typology",
+        "year",
+        "areaSqm",
+        "city",
+        "country",
+        "region",
+        "lat",
+        "lng",
+        "addressLabel",
+        "summary",
+        "materials",
+        "coverImageUrl",
+        "galleryUrls",
+        "published",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Saved project bookmark private to the signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "projectId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/studios/{studioId}": {
+      "schema": { "$ref": "#/entities/Studio" },
+      "description": "Public interior architecture studio profiles."
+    },
+    "/users/{userId}/private/account": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Isolated owner-only account metadata containing email PII."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Interior architecture monographs pinned to geographic coordinates."
+    },
+    "/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Private user bookmarks referencing saved project monographs."
+    }
+  }
+}
