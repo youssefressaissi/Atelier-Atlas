@@ -630,7 +630,7 @@ function AtelierAtlasApp() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed right-6 bottom-6 z-50 border px-4 py-3 text-xs shadow-2xl ${
+          className={`fixed right-6 bottom-6 z-[1200] border px-4 py-3 text-xs shadow-2xl ${
             toast.tone === 'error'
               ? 'border-red-400/40 bg-[#1B1112] text-red-200'
               : 'border-[#C9A96E]/50 bg-[#121214] text-[#F4F2EE]'

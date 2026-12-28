@@ -64,7 +64,7 @@ export function MonographLightbox({
       role="dialog"
       aria-modal="true"
       aria-label={project.title}
-      className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-[#060607]/98 backdrop-blur-sm"
+      className="fixed inset-0 z-[1100] flex flex-col overflow-y-auto bg-[#060607]/98 backdrop-blur-sm"
     >
       {/* Top control bar */}
       <div className="sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.08] bg-[#060607]/90 px-5 py-4 backdrop-blur-md sm:px-8">

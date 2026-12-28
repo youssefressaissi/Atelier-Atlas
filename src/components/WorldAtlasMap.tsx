@@ -225,7 +225,7 @@ export function WorldAtlasMap({
 
   return (
     <div
-      className={`relative overflow-hidden border border-white/[0.09] bg-[#0B0B0D] ${className}`}
+      className={`relative isolate z-0 overflow-hidden border border-white/[0.09] bg-[#0B0B0D] ${className}`}
     >
       {/* Top map toolbar: Nominatim city search + reset view */}
       <div className="pointer-events-none absolute top-4 right-4 left-4 z-[450] flex flex-wrap items-center justify-between gap-3">

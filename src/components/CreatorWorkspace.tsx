@@ -759,7 +759,7 @@ export function CreatorWorkspace({
           role="dialog"
           aria-modal="true"
           aria-label={editingProjectId ? 'Edit project' : 'Add project'}
-          className="fixed inset-0 z-50 flex justify-end bg-[#050506]/80 backdrop-blur-sm"
+          className="fixed inset-0 z-[1100] flex justify-end bg-[#050506]/80 backdrop-blur-sm"
           onClick={() => setDrawerOpen(false)}
         >
           <div
