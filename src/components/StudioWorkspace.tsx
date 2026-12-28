@@ -691,7 +691,7 @@ export function StudioWorkspace({
 
               <div>
                 <span className="mb-1.5 block text-xs text-[#9A968F]">
-                  Location Search (Places Autocomplete)
+                  Location Search (OpenStreetMap)
                 </span>
                 <PlaceSearchInput
                   initialValue={projectForm.addressLabel}
