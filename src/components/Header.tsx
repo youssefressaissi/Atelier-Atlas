@@ -5,20 +5,21 @@ import { AppView } from '../types';
 interface HeaderProps {
   activeView: AppView;
   onNavigate: (view: AppView) => void;
+  onResetToGlobalMap: () => void;
   onPrimaryAction: () => void;
   isSignedIn: boolean;
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
-  { id: 'explore', label: 'Explore' },
   { id: 'map', label: 'World Map' },
-  { id: 'architects', label: 'Architects' },
-  { id: 'studio', label: 'My Studio' },
+  { id: 'creators', label: 'Creators' },
+  { id: 'profile', label: 'My Profile' },
 ];
 
 export function Header({
   activeView,
   onNavigate,
+  onResetToGlobalMap,
   onPrimaryAction,
   isSignedIn,
 }: HeaderProps) {
@@ -30,18 +31,21 @@ export function Header({
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.09] bg-[#080808]/90 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-white/[0.09] bg-[#080808]/95 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-8 px-5 sm:px-8">
         {/* Zone 1: Single text element wordmark */}
         <button
           type="button"
-          onClick={() => handleNav('explore')}
+          onClick={() => {
+            onResetToGlobalMap();
+            setMobileOpen(false);
+          }}
           className="font-display text-2xl font-normal tracking-tight text-[#F4F2EE] transition-colors hover:text-[#C9A96E] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9A96E]"
         >
           Atelier Atlas
         </button>
 
-        {/* Zone 2: 4 concise single-line text links */}
+        {/* Zone 2: Clean single-line navigation links */}
         <nav
           aria-label="Primary navigation"
           className="hidden md:flex items-center gap-8 text-[13px] font-medium"

@@ -1,22 +1,21 @@
-import {
+import type {
   AuthUser,
+  CreatorDiscipline,
   ProjectRecord,
   ProjectTypology,
-  StudioDiscipline,
-  StudioProfile,
+  PublicUserProfile,
   WorldRegion,
 } from '../types';
 
-export interface StudioFormInput {
-  studioName: string;
-  leadArchitect: string;
+export interface ProfileFormInput {
+  displayName: string;
+  username: string;
   city: string;
   country: string;
-  discipline: StudioDiscipline;
+  discipline: CreatorDiscipline;
   bio: string;
   websiteUrl?: string;
   avatarUrl?: string;
-  foundedYear?: number;
 }
 
 export interface ProjectFormInput {
@@ -79,32 +78,38 @@ async function apiRequest<T>(
   return data;
 }
 
-export async function fetchPublishedProjects(): Promise<ProjectRecord[]> {
-  const res = await apiRequest<{ projects: ProjectRecord[] }>('/api/projects');
+export async function fetchPublishedProjects(
+  userId?: string
+): Promise<ProjectRecord[]> {
+  const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  const res = await apiRequest<{ projects: ProjectRecord[] }>(
+    `/api/projects${query}`
+  );
   return res.projects;
 }
 
-export async function fetchPublicStudios(): Promise<StudioProfile[]> {
-  const res = await apiRequest<{ studios: StudioProfile[] }>('/api/studios');
-  return res.studios;
+export async function fetchPublicUsers(): Promise<PublicUserProfile[]> {
+  const res = await apiRequest<{ users: PublicUserProfile[] }>('/api/users');
+  return res.users;
 }
 
-export async function registerArchitect(
+export async function registerUser(
   email: string,
-  password: string
+  password: string,
+  displayName: string
 ): Promise<{ token: string; user: AuthUser }> {
   const res = await apiRequest<{ token: string; user: AuthUser }>(
     '/api/auth/register',
     {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, displayName }),
     }
   );
   setSessionToken(res.token);
   return res;
 }
 
-export async function loginArchitect(
+export async function loginUser(
   email: string,
   password: string
 ): Promise<{ token: string; user: AuthUser }> {
@@ -119,7 +124,7 @@ export async function loginArchitect(
   return res;
 }
 
-export async function logoutArchitect(): Promise<void> {
+export async function logoutUser(): Promise<void> {
   if (sessionToken) {
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
   }
@@ -128,20 +133,19 @@ export async function logoutArchitect(): Promise<void> {
 
 export async function fetchMyWorkspace(): Promise<{
   user: AuthUser;
-  studio: StudioProfile | null;
   myProjects: ProjectRecord[];
 }> {
   return apiRequest('/api/auth/me');
 }
 
-export async function saveStudioProfile(
-  input: StudioFormInput
-): Promise<StudioProfile> {
-  const res = await apiRequest<{ studio: StudioProfile }>('/api/studios/me', {
+export async function saveMyProfile(
+  input: ProfileFormInput
+): Promise<AuthUser> {
+  const res = await apiRequest<{ user: AuthUser }>('/api/users/me', {
     method: 'PUT',
     body: JSON.stringify(input),
   });
-  return res.studio;
+  return res.user;
 }
 
 export async function saveProjectRecord(

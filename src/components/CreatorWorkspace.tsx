@@ -1,6 +1,7 @@
 import React, { FormEvent, useEffect, useState } from 'react';
 import {
   Edit3,
+  Globe,
   Loader2,
   LogOut,
   MapPin,
@@ -10,37 +11,39 @@ import {
 } from 'lucide-react';
 import {
   AuthUser,
+  CreatorDiscipline,
   DISCIPLINE_OPTIONS,
   FIELD_LIMITS,
   ProjectRecord,
   ProjectTypology,
   REGION_OPTIONS,
-  StudioDiscipline,
-  StudioProfile,
   TYPOLOGY_OPTIONS,
   WorldRegion,
 } from '../types';
 import {
   deleteProjectRecord,
+  ProfileFormInput,
   ProjectFormInput,
+  saveMyProfile,
   saveProjectRecord,
-  saveStudioProfile,
-  StudioFormInput,
 } from '../lib/apiClient';
 import { PlaceSearchInput, ResolvedPlaceLocation } from './PlaceSearchInput';
 import { ArchImage } from './ArchImage';
 
-interface StudioWorkspaceProps {
+interface CreatorWorkspaceProps {
   user: AuthUser | null;
-  authReady: boolean;
-  studio: StudioProfile | null;
   myProjects: ProjectRecord[];
   onLogin: (email: string, password: string) => Promise<void>;
-  onRegister: (email: string, password: string) => Promise<void>;
+  onRegister: (
+    email: string,
+    password: string,
+    displayName: string
+  ) => Promise<void>;
   onSignOut: () => Promise<void>;
-  onStudioSaved: (studio: StudioProfile) => void;
+  onProfileSaved: (user: AuthUser) => void;
   onProjectSaved: (project: ProjectRecord, isEdit: boolean) => void;
   onProjectDeleted: (projectId: string) => void;
+  onViewMyPublicMap: () => void;
   onToast: (message: string, tone?: 'success' | 'error') => void;
   autoOpenProjectForm?: boolean;
   onConsumeAutoOpen?: () => void;
@@ -64,41 +67,41 @@ const DEFAULT_PROJECT_FORM: ProjectFormInput = {
   published: true,
 };
 
-export function StudioWorkspace({
+export function CreatorWorkspace({
   user,
-  authReady,
-  studio,
   myProjects,
   onLogin,
   onRegister,
   onSignOut,
-  onStudioSaved,
+  onProfileSaved,
   onProjectSaved,
   onProjectDeleted,
+  onViewMyPublicMap,
   onToast,
   autoOpenProjectForm = false,
   onConsumeAutoOpen,
-}: StudioWorkspaceProps) {
+}: CreatorWorkspaceProps) {
+  // Auth form state
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authDisplayName, setAuthDisplayName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  // Studio profile form state
-  const [studioForm, setStudioForm] = useState<StudioFormInput>({
-    studioName: '',
-    leadArchitect: '',
+  // Profile editing state
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState<ProfileFormInput>({
+    displayName: '',
+    username: '',
     city: '',
     country: '',
     discipline: 'Multidisciplinary',
     bio: '',
     websiteUrl: '',
     avatarUrl: '',
-    foundedYear: 2020,
   });
-  const [editingProfile, setEditingProfile] = useState(false);
-  const [savingStudio, setSavingStudio] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
 
   // Project drawer state
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -113,27 +116,26 @@ export function StudioWorkspace({
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (studio) {
-      setStudioForm({
-        studioName: studio.studioName,
-        leadArchitect: studio.leadArchitect,
-        city: studio.city,
-        country: studio.country,
-        discipline: studio.discipline,
-        bio: studio.bio,
-        websiteUrl: studio.websiteUrl ?? '',
-        avatarUrl: studio.avatarUrl ?? '',
-        foundedYear: studio.foundedYear ?? 2020,
+    if (user) {
+      setProfileForm({
+        displayName: user.displayName,
+        username: user.username,
+        city: user.city,
+        country: user.country,
+        discipline: user.discipline,
+        bio: user.bio,
+        websiteUrl: user.websiteUrl ?? '',
+        avatarUrl: user.avatarUrl ?? '',
       });
     }
-  }, [studio]);
+  }, [user]);
 
   useEffect(() => {
-    if (autoOpenProjectForm && studio) {
+    if (autoOpenProjectForm && user) {
       openNewProjectDrawer();
       onConsumeAutoOpen?.();
     }
-  }, [autoOpenProjectForm, studio]);
+  }, [autoOpenProjectForm, user]);
 
   const openNewProjectDrawer = () => {
     setEditingProjectId(null);
@@ -181,31 +183,68 @@ export function StudioWorkspace({
     }));
   };
 
-  const handleSaveStudio = async (e: FormEvent) => {
+  const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setSavingStudio(true);
+    setAuthError(null);
+    const email = authEmail.trim().toLowerCase();
+    const displayName = authDisplayName.trim();
+
+    if (authMode === 'register' && displayName.length < 2) {
+      setAuthError('Please enter your name (at least 2 characters).');
+      return;
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+    if (authMode === 'register' && authPassword.length < 8) {
+      setAuthError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (!authPassword) {
+      setAuthError('Please enter your password.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      if (authMode === 'register') {
+        await onRegister(email, authPassword, displayName);
+      } else {
+        await onLogin(email, authPassword);
+      }
+      setAuthPassword('');
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Authentication failed.'
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
     setFormError(null);
     try {
-      const saved = await saveStudioProfile(studioForm);
-      onStudioSaved(saved);
+      const updated = await saveMyProfile(profileForm);
+      onProfileSaved(updated);
       setEditingProfile(false);
-      onToast(
-        studio ? 'Studio profile updated.' : 'Studio profile created.',
-        'success'
-      );
+      onToast('Profile updated.', 'success');
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Unable to save studio profile.';
+        err instanceof Error ? err.message : 'Unable to save profile.';
       setFormError(message);
-      onToast('Could not save studio profile.', 'error');
+      onToast('Could not save profile.', 'error');
     } finally {
-      setSavingStudio(false);
+      setSavingProfile(false);
     }
   };
 
   const handleSaveProject = async (e: FormEvent) => {
     e.preventDefault();
-    if (!studio) return;
+    if (!user) return;
     setSavingProject(true);
     setFormError(null);
     try {
@@ -229,8 +268,8 @@ export function StudioWorkspace({
       setDrawerOpen(false);
       onToast(
         editingProjectId
-          ? 'Project monograph updated.'
-          : 'Project pinned to world map.',
+          ? 'Project updated.'
+          : 'Project pinned to your map.',
         'success'
       );
     } catch (err) {
@@ -249,7 +288,7 @@ export function StudioWorkspace({
       await deleteProjectRecord(projectId);
       onProjectDeleted(projectId);
       setConfirmDeleteId(null);
-      onToast('Project removed from map.', 'success');
+      onToast('Project removed.', 'success');
     } catch (err) {
       console.error(err);
       onToast('Failed to delete project.', 'error');
@@ -258,59 +297,17 @@ export function StudioWorkspace({
     }
   };
 
-  if (!authReady) {
-    return (
-      <div className="flex min-h-[420px] items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-[#C9A96E]" />
-      </div>
-    );
-  }
-
-  const handleAuthSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    const email = authEmail.trim().toLowerCase();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setAuthError('Please enter a valid email address.');
-      return;
-    }
-    if (authMode === 'register' && authPassword.length < 8) {
-      setAuthError('Password must be at least 8 characters long.');
-      return;
-    }
-    if (!authPassword) {
-      setAuthError('Please enter your password.');
-      return;
-    }
-
-    setAuthSubmitting(true);
-    try {
-      if (authMode === 'register') {
-        await onRegister(email, authPassword);
-      } else {
-        await onLogin(email, authPassword);
-      }
-      setAuthPassword('');
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Authentication failed.'
-      );
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
   // Signed-out state
   if (!user) {
     return (
       <section className="mx-auto max-w-md py-16">
         <div className="text-center">
-          <p className="text-xs text-[#C9A96E]">Architect Portal</p>
-          <h2 className="mt-3 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
-            Pin your studio&apos;s work on the world map
-          </h2>
+          <p className="text-xs text-[#C9A96E]">Creator Account</p>
+          <h1 className="mt-3 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
+            Build your own map of spaces
+          </h1>
           <p className="mt-4 text-sm leading-relaxed text-[#9A968F]">
-            Sign in or create a local architect account to manage your studio profile and publish monographs directly to the Atelier Atlas SQLite database.
+            Sign in or create an account to publish projects under your profile and share your personal map with the world.
           </p>
         </div>
 
@@ -353,6 +350,23 @@ export function StudioWorkspace({
           )}
 
           <form onSubmit={handleAuthSubmit} className="mt-6 space-y-5">
+            {authMode === 'register' && (
+              <label className="block">
+                <span className="text-xs text-[#9A968F]">Your Name</span>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={FIELD_LIMITS.displayNameMax}
+                  autoComplete="name"
+                  value={authDisplayName}
+                  onChange={(e) => setAuthDisplayName(e.target.value)}
+                  placeholder="e.g. Youssef Ressaissi"
+                  className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
+                />
+              </label>
+            )}
+
             <label className="block">
               <span className="text-xs text-[#9A968F]">Email Address</span>
               <input
@@ -361,7 +375,7 @@ export function StudioWorkspace({
                 autoComplete="email"
                 value={authEmail}
                 onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="architect@studio.com"
+                placeholder="you@example.com"
                 className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
               />
             </label>
@@ -392,9 +406,7 @@ export function StudioWorkspace({
               {authSubmitting && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               )}
-              {authMode === 'register'
-                ? 'Create Architect Account'
-                : 'Sign In to Studio'}
+              {authMode === 'register' ? 'Create Account' : 'Sign In'}
             </button>
           </form>
         </div>
@@ -402,31 +414,30 @@ export function StudioWorkspace({
     );
   }
 
-  // First-time onboarding OR edit studio profile
-  if (!studio || editingProfile) {
+  // Edit profile view
+  if (editingProfile) {
     return (
       <section className="mx-auto max-w-2xl py-10">
         <div className="flex items-start justify-between border-b border-white/[0.09] pb-6">
           <div>
-            <p className="text-xs text-[#C9A96E]">
-              {studio ? 'Studio Settings' : 'Studio Onboarding'}
-            </p>
-            <h2 className="mt-2 font-display text-4xl font-normal text-[#F4F2EE]">
-              {studio ? 'Edit studio profile' : 'Create your studio profile'}
-            </h2>
+            <p className="text-xs text-[#C9A96E]">Profile Settings</p>
+            <h1 className="mt-2 font-display text-4xl font-normal text-[#F4F2EE]">
+              Edit your profile
+            </h1>
             <p className="mt-2 text-sm text-[#9A968F]">
-              Public details shown alongside your pinned projects. Your email stays strictly private.
+              Public details shown on your personal map and projects. Your email stays strictly private.
             </p>
           </div>
-          {studio && (
-            <button
-              type="button"
-              onClick={() => setEditingProfile(false)}
-              className="border border-white/15 px-4 py-2 text-xs text-[#F4F2EE] hover:border-[#C9A96E]"
-            >
-              Cancel
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setEditingProfile(false);
+              setFormError(null);
+            }}
+            className="border border-white/15 px-4 py-2 text-xs text-[#F4F2EE] hover:border-[#C9A96E]"
+          >
+            Cancel
+          </button>
         </div>
 
         {formError && (
@@ -435,51 +446,46 @@ export function StudioWorkspace({
           </div>
         )}
 
-        <form onSubmit={handleSaveStudio} className="mt-8 space-y-5">
+        <form onSubmit={handleSaveProfile} className="mt-8 space-y-5">
           <div className="grid gap-5 sm:grid-cols-2">
             <label className="block">
-              <span className="text-xs text-[#9A968F]">Studio Name</span>
+              <span className="text-xs text-[#9A968F]">Display Name</span>
               <input
                 type="text"
                 required
                 minLength={2}
-                maxLength={FIELD_LIMITS.studioNameMax}
-                value={studioForm.studioName}
+                maxLength={FIELD_LIMITS.displayNameMax}
+                value={profileForm.displayName}
                 onChange={(e) =>
-                  setStudioForm((p) => ({ ...p, studioName: e.target.value }))
+                  setProfileForm((p) => ({ ...p, displayName: e.target.value }))
                 }
-                placeholder="e.g. Atelier Sorel"
                 className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
               />
             </label>
             <label className="block">
-              <span className="text-xs text-[#9A968F]">Lead Architect</span>
+              <span className="text-xs text-[#9A968F]">Handle</span>
               <input
                 type="text"
-                required
-                minLength={2}
-                maxLength={FIELD_LIMITS.leadArchitectMax}
-                value={studioForm.leadArchitect}
+                maxLength={FIELD_LIMITS.usernameMax}
+                value={profileForm.username}
                 onChange={(e) =>
-                  setStudioForm((p) => ({ ...p, leadArchitect: e.target.value }))
+                  setProfileForm((p) => ({ ...p, username: e.target.value }))
                 }
-                placeholder="Principal designer name"
-                className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
+                placeholder="your-handle"
+                className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 font-mono text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
               />
             </label>
           </div>
 
-          <div className="grid gap-5 sm:grid-cols-3">
+          <div className="grid gap-5 sm:grid-cols-2">
             <label className="block">
               <span className="text-xs text-[#9A968F]">City</span>
               <input
                 type="text"
-                required
-                minLength={2}
                 maxLength={FIELD_LIMITS.cityMax}
-                value={studioForm.city}
+                value={profileForm.city}
                 onChange={(e) =>
-                  setStudioForm((p) => ({ ...p, city: e.target.value }))
+                  setProfileForm((p) => ({ ...p, city: e.target.value }))
                 }
                 className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
               />
@@ -488,43 +494,25 @@ export function StudioWorkspace({
               <span className="text-xs text-[#9A968F]">Country</span>
               <input
                 type="text"
-                required
-                minLength={2}
                 maxLength={FIELD_LIMITS.countryMax}
-                value={studioForm.country}
+                value={profileForm.country}
                 onChange={(e) =>
-                  setStudioForm((p) => ({ ...p, country: e.target.value }))
+                  setProfileForm((p) => ({ ...p, country: e.target.value }))
                 }
                 className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs text-[#9A968F]">Founded</span>
-              <input
-                type="number"
-                min={1900}
-                max={2100}
-                value={studioForm.foundedYear ?? ''}
-                onChange={(e) =>
-                  setStudioForm((p) => ({
-                    ...p,
-                    foundedYear: e.target.value ? Number(e.target.value) : undefined,
-                  }))
-                }
-                className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 font-mono text-sm tabular-nums text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
               />
             </label>
           </div>
 
           <div className="grid gap-5 sm:grid-cols-2">
             <label className="block">
-              <span className="text-xs text-[#9A968F]">Primary Discipline</span>
+              <span className="text-xs text-[#9A968F]">Primary Focus</span>
               <select
-                value={studioForm.discipline}
+                value={profileForm.discipline}
                 onChange={(e) =>
-                  setStudioForm((p) => ({
+                  setProfileForm((p) => ({
                     ...p,
-                    discipline: e.target.value as StudioDiscipline,
+                    discipline: e.target.value as CreatorDiscipline,
                   }))
                 }
                 className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
@@ -538,16 +526,16 @@ export function StudioWorkspace({
             </label>
             <label className="block">
               <span className="text-xs text-[#9A968F]">
-                Studio Website (optional HTTPS)
+                Website (optional HTTPS)
               </span>
               <input
                 type="url"
                 maxLength={FIELD_LIMITS.websiteUrlMax}
-                value={studioForm.websiteUrl}
+                value={profileForm.websiteUrl}
                 onChange={(e) =>
-                  setStudioForm((p) => ({ ...p, websiteUrl: e.target.value }))
+                  setProfileForm((p) => ({ ...p, websiteUrl: e.target.value }))
                 }
-                placeholder="https://yourstudio.com"
+                placeholder="https://yoursite.com"
                 className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
               />
             </label>
@@ -555,14 +543,14 @@ export function StudioWorkspace({
 
           <label className="block">
             <span className="text-xs text-[#9A968F]">
-              Studio Portrait / Image URL (optional HTTPS)
+              Avatar Image URL (optional HTTPS)
             </span>
             <input
               type="url"
               maxLength={FIELD_LIMITS.avatarUrlMax}
-              value={studioForm.avatarUrl}
+              value={profileForm.avatarUrl}
               onChange={(e) =>
-                setStudioForm((p) => ({ ...p, avatarUrl: e.target.value }))
+                setProfileForm((p) => ({ ...p, avatarUrl: e.target.value }))
               }
               placeholder="https://..."
               className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
@@ -570,15 +558,15 @@ export function StudioWorkspace({
           </label>
 
           <label className="block">
-            <span className="text-xs text-[#9A968F]">Practice Bio</span>
+            <span className="text-xs text-[#9A968F]">Short Bio</span>
             <textarea
               rows={4}
               maxLength={FIELD_LIMITS.bioMax}
-              value={studioForm.bio}
+              value={profileForm.bio}
               onChange={(e) =>
-                setStudioForm((p) => ({ ...p, bio: e.target.value }))
+                setProfileForm((p) => ({ ...p, bio: e.target.value }))
               }
-              placeholder="Describe your design language, materiality, and architectural focus..."
+              placeholder="Tell visitors about your work and architectural focus..."
               className="mt-1.5 w-full border border-white/[0.14] bg-[#0F0F11] px-3.5 py-2.5 text-sm leading-relaxed text-[#F4F2EE] focus:border-[#C9A96E] focus:outline-none"
             />
           </label>
@@ -586,18 +574,18 @@ export function StudioWorkspace({
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
-              disabled={savingStudio}
+              disabled={savingProfile}
               className="inline-flex items-center gap-2 bg-[#C9A96E] px-6 py-2.5 text-xs font-medium text-[#080808] transition-colors hover:bg-[#D8BA82] disabled:opacity-60"
             >
-              {savingStudio && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {studio ? 'Save Changes' : 'Launch Studio Profile'}
+              {savingProfile && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Save Changes
             </button>
             <button
               type="button"
-              onClick={() => void onSignOut()}
+              onClick={() => setEditingProfile(false)}
               className="px-4 py-2.5 text-xs text-[#9A968F] hover:text-[#F4F2EE]"
             >
-              Sign Out
+              Cancel
             </button>
           </div>
         </form>
@@ -605,21 +593,34 @@ export function StudioWorkspace({
     );
   }
 
-  // Signed-in studio management dashboard
+  // Signed-in creator dashboard
+  const locationLabel = [user.city, user.country].filter(Boolean).join(', ');
+
   return (
     <section className="py-10">
       <div className="flex flex-col gap-6 border-b border-white/[0.09] pb-8 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="text-xs text-[#C9A96E]">
-            {studio.discipline} · {studio.city}, {studio.country}
-          </p>
-          <h2 className="mt-2 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
-            {studio.studioName}
-          </h2>
-          <p className="mt-2 text-sm text-[#9A968F]">
-            Principal: {studio.leadArchitect} · {myProjects.length}{' '}
-            {myProjects.length === 1 ? 'pinned project' : 'pinned projects'}
-          </p>
+        <div className="flex items-center gap-5">
+          <div className="h-16 w-16 shrink-0 overflow-hidden border border-white/[0.12] bg-[#141416] sm:h-20 sm:w-20">
+            <ArchImage
+              src={user.avatarUrl ?? ''}
+              alt={user.displayName}
+              fallbackTitle={user.displayName.slice(0, 2)}
+              className="h-full w-full"
+            />
+          </div>
+          <div>
+            <p className="text-xs text-[#C9A96E]">
+              {user.discipline}
+              {locationLabel ? ` · ${locationLabel}` : ''}
+            </p>
+            <h1 className="mt-1 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
+              {user.displayName}
+            </h1>
+            <p className="mt-1 text-xs text-[#9A968F]">
+              @{user.username} · {myProjects.length}{' '}
+              {myProjects.length === 1 ? 'pinned project' : 'pinned projects'}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -630,6 +631,14 @@ export function StudioWorkspace({
           >
             <Plus className="h-3.5 w-3.5" />
             Add Project
+          </button>
+          <button
+            type="button"
+            onClick={onViewMyPublicMap}
+            className="inline-flex items-center gap-1.5 border border-white/15 px-4 py-2.5 text-xs text-[#F4F2EE] transition-colors hover:border-[#C9A96E] whitespace-nowrap"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            View My Map
           </button>
           <button
             type="button"
@@ -656,18 +665,18 @@ export function StudioWorkspace({
             className="mx-auto mb-3 h-6 w-6 text-[#C9A96E]/80"
             strokeWidth={1.4}
           />
-          <h3 className="font-display text-2xl text-[#F4F2EE]">
+          <h2 className="font-display text-2xl text-[#F4F2EE]">
             No projects pinned yet
-          </h3>
+          </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-[#9A968F]">
-            Publish your first completed interior to place a marker on the interactive world map and join the collective discovery gallery.
+            Add your first project to pin it on your personal map and appear in the global world atlas.
           </p>
           <button
             type="button"
             onClick={openNewProjectDrawer}
             className="mt-6 bg-[#C9A96E] px-6 py-2.5 text-xs font-medium text-[#080808] hover:bg-[#D8BA82]"
           >
-            Publish First Monograph
+            Publish First Project
           </button>
         </div>
       ) : (
@@ -689,9 +698,9 @@ export function StudioWorkspace({
                   {project.typology} · {project.year} ·{' '}
                   {project.published ? 'Published' : 'Draft'}
                 </p>
-                <h3 className="mt-1 font-display text-2xl text-[#F4F2EE]">
+                <h2 className="mt-1 font-display text-2xl text-[#F4F2EE]">
                   {project.title}
-                </h3>
+                </h2>
                 <p className="mt-1 text-xs text-[#9A968F]">
                   {project.city}, {project.country}
                 </p>
@@ -715,7 +724,7 @@ export function StudioWorkspace({
                         type="button"
                         disabled={deletingId === project.id}
                         onClick={() => void handleDelete(project.id)}
-                        className="text-red-300 hover:text-red-200 underline"
+                        className="text-red-300 underline hover:text-red-200"
                       >
                         {deletingId === project.id ? 'Removing...' : 'Confirm'}
                       </button>
@@ -759,7 +768,7 @@ export function StudioWorkspace({
           >
             <div className="flex items-start justify-between border-b border-white/[0.09] pb-5">
               <div>
-                <p className="text-xs text-[#C9A96E]">Monograph Entry</p>
+                <p className="text-xs text-[#C9A96E]">Project Entry</p>
                 <h3 className="mt-1 font-display text-3xl text-[#F4F2EE]">
                   {editingProjectId ? 'Edit Project' : 'Pin New Project'}
                 </h3>
@@ -924,9 +933,7 @@ export function StudioWorkspace({
               </div>
 
               <label className="block">
-                <span className="text-xs text-[#9A968F]">
-                  Architectural Narrative
-                </span>
+                <span className="text-xs text-[#9A968F]">Description</span>
                 <textarea
                   rows={4}
                   required

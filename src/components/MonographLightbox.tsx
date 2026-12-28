@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Bookmark, MapPin, X } from 'lucide-react';
-import { ProjectRecord, StudioProfile } from '../types';
+import { ProjectRecord, PublicUserProfile } from '../types';
 import { ArchImage } from './ArchImage';
 
 interface MonographLightboxProps {
   project: ProjectRecord | null;
-  studio?: StudioProfile | null;
+  author?: PublicUserProfile | null;
   onClose: () => void;
-  onOpenStudio: (studioId: string) => void;
+  onViewCreatorMap: (userId: string) => void;
   onLocateOnMap: (project: ProjectRecord) => void;
   isBookmarked?: boolean;
   onToggleBookmark?: (projectId: string) => void;
@@ -15,9 +15,9 @@ interface MonographLightboxProps {
 
 export function MonographLightbox({
   project,
-  studio,
+  author,
   onClose,
-  onOpenStudio,
+  onViewCreatorMap,
   onLocateOnMap,
   isBookmarked = false,
   onToggleBookmark,
@@ -70,7 +70,7 @@ export function MonographLightbox({
       <div className="sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.08] bg-[#060607]/90 px-5 py-4 backdrop-blur-md sm:px-8">
         <div className="flex items-center gap-3 text-xs text-[#9A968F] min-w-0">
           <span className="truncate text-[#F4F2EE] font-medium">
-            {project.studioName}
+            {project.authorName}
           </span>
           <span aria-hidden="true">·</span>
           <span className="whitespace-nowrap">
@@ -230,28 +230,38 @@ export function MonographLightbox({
             </div>
           )}
 
-          {/* Studio attribution card */}
+          {/* Creator attribution card */}
           <div className="mt-8 flex items-center justify-between gap-4 border border-white/[0.09] bg-[#111113] p-5">
-            <div className="min-w-0">
-              <p className="text-[11px] text-[#9A968F]">Architecture Studio</p>
-              <p className="mt-0.5 truncate font-display text-2xl text-[#F4F2EE]">
-                {project.studioName}
-              </p>
-              {studio && (
-                <p className="mt-0.5 text-xs text-[#9A968F]">
-                  {studio.leadArchitect} · {studio.city}, {studio.country}
+            <div className="flex min-w-0 items-center gap-3.5">
+              <div className="h-11 w-11 shrink-0 overflow-hidden border border-white/[0.12] bg-[#18181A]">
+                <ArchImage
+                  src={author?.avatarUrl || project.authorAvatarUrl || ''}
+                  alt={project.authorName}
+                  fallbackTitle={project.authorName.slice(0, 2)}
+                  className="h-full w-full"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] text-[#9A968F]">Created by</p>
+                <p className="mt-0.5 truncate font-display text-2xl leading-tight text-[#F4F2EE]">
+                  {project.authorName}
                 </p>
-              )}
+                {author && (author.city || author.country) && (
+                  <p className="mt-0.5 truncate text-xs text-[#9A968F]">
+                    {[author.city, author.country].filter(Boolean).join(', ')}
+                  </p>
+                )}
+              </div>
             </div>
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onOpenStudio(project.studioId);
+                onViewCreatorMap(project.userId);
               }}
               className="border border-white/20 px-4 py-2 text-xs text-[#F4F2EE] transition-colors hover:border-[#C9A96E] hover:text-[#C9A96E] whitespace-nowrap shrink-0"
             >
-              View Studio
+              View Creator&apos;s Map
             </button>
           </div>
         </div>

@@ -64,7 +64,7 @@ export function FilterBar({ filters, totalCount, onChange }: FilterBarProps) {
             onChange={(e) =>
               onChange({ ...filters, searchQuery: e.target.value })
             }
-            placeholder="Search city, studio, material"
+            placeholder="Search city, creator, material"
             aria-label="Search projects"
             className="w-full border border-white/[0.12] bg-[#0F0F11] py-2 pr-8 pl-8 text-xs text-[#F4F2EE] placeholder-[#9A968F] transition-colors focus:border-[#C9A96E] focus:outline-none sm:w-56"
           />

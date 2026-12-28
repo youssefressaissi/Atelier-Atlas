@@ -8,8 +8,10 @@ import { PlaceSearchInput, ResolvedPlaceLocation } from './PlaceSearchInput';
 interface WorldAtlasMapProps {
   projects: ProjectRecord[];
   selectedProjectId: string | null;
+  focusScopeKey?: string;
   onSelectProject: (projectId: string | null) => void;
   onOpenMonograph: (project: ProjectRecord) => void;
+  onSelectCreator?: (userId: string) => void;
   className?: string;
 }
 
@@ -55,8 +57,10 @@ function createPinIcon(project: ProjectRecord, isSelected: boolean): L.DivIcon {
 export function WorldAtlasMap({
   projects,
   selectedProjectId,
+  focusScopeKey = 'all',
   onSelectProject,
   onOpenMonograph,
+  onSelectCreator,
   className = 'h-[580px]',
 }: WorldAtlasMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -174,12 +178,44 @@ export function WorldAtlasMap({
     });
   }, [jumpLocation?.lat, jumpLocation?.lng]);
 
+  // Fit map bounds smoothly whenever the active creator/scope changes
+  const prevScopeRef = useRef<string>(focusScopeKey);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || prevScopeRef.current === focusScopeKey) return;
+    prevScopeRef.current = focusScopeKey;
+
+    if (focusScopeKey === 'all') {
+      map.flyTo(DEFAULT_CENTER, DEFAULT_ZOOM, { duration: 0.85 });
+      return;
+    }
+
+    const valid = projects.filter(
+      (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng)
+    );
+    if (valid.length === 1) {
+      map.flyTo([valid[0].lat, valid[0].lng], 6.5, { duration: 0.9 });
+    } else if (valid.length > 1) {
+      const bounds = L.latLngBounds(valid.map((p) => [p.lat, p.lng]));
+      map.flyToBounds(bounds, { padding: [70, 70], maxZoom: 10, duration: 0.9 });
+    }
+  }, [focusScopeKey, projects]);
+
   // Reset global view
   useEffect(() => {
     const map = mapRef.current;
     if (!map || resetCounter === 0) return;
+    if (focusScopeKey !== 'all' && projects.length > 0) {
+      if (projects.length === 1) {
+        map.flyTo([projects[0].lat, projects[0].lng], 6.5, { duration: 0.8 });
+      } else {
+        const bounds = L.latLngBounds(projects.map((p) => [p.lat, p.lng]));
+        map.flyToBounds(bounds, { padding: [70, 70], maxZoom: 10, duration: 0.8 });
+      }
+      return;
+    }
     map.flyTo(DEFAULT_CENTER, DEFAULT_ZOOM, { duration: 0.8 });
-  }, [resetCounter]);
+  }, [resetCounter, focusScopeKey, projects]);
 
   const handleReset = useCallback(() => {
     onSelectProject(null);
@@ -248,7 +284,18 @@ export function WorldAtlasMap({
                   {selectedProject.title}
                 </h3>
                 <p className="mt-1 text-xs text-[#9A968F]">
-                  {selectedProject.studioName} · {selectedProject.city}
+                  {onSelectCreator ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectCreator(selectedProject.userId)}
+                      className="text-[#F4F2EE]/90 underline decoration-white/20 underline-offset-2 transition-colors hover:text-[#C9A96E] hover:decoration-[#C9A96E]"
+                    >
+                      {selectedProject.authorName}
+                    </button>
+                  ) : (
+                    selectedProject.authorName
+                  )}{' '}
+                  · {selectedProject.city}
                 </p>
               </div>
 
@@ -257,7 +304,7 @@ export function WorldAtlasMap({
                 onClick={() => onOpenMonograph(selectedProject)}
                 className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#C9A96E] transition-colors hover:text-[#F4F2EE] whitespace-nowrap"
               >
-                Open Monograph
+                View Project
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </button>
             </div>

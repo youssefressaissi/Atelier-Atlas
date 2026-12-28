@@ -9,10 +9,12 @@ import {
   db,
   hashPassword,
   hashToken,
+  mapPrivateUserRow,
   mapProjectRow,
-  mapStudioRow,
+  mapPublicUserRow,
   sanitizeId,
   sanitizeUrl,
+  slugifyUsername,
   verifyPassword,
 } from './server/db.ts';
 import {
@@ -22,14 +24,14 @@ import {
   TYPOLOGY_OPTIONS,
 } from './src/types.ts';
 
-interface AuthUser {
+interface AuthedUserSummary {
   id: string;
   email: string;
   role: string;
 }
 
 interface AuthedRequest extends Request {
-  user?: AuthUser;
+  user?: AuthedUserSummary;
   rawToken?: string;
 }
 
@@ -83,56 +85,115 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
 }
 
 function isValidEmail(email: string): boolean {
-  return email.length >= 3 && email.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return (
+    email.length >= 3 &&
+    email.length <= 200 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  );
 }
+
+function ensureUniqueUsername(baseRaw: string, excludeUserId?: string): string {
+  const base = slugifyUsername(baseRaw);
+  let candidate = base;
+  let counter = 1;
+  while (true) {
+    const existing = excludeUserId
+      ? db
+          .prepare('SELECT id FROM users WHERE username = ? AND id != ?')
+          .get(candidate, excludeUserId)
+      : db.prepare('SELECT id FROM users WHERE username = ?').get(candidate);
+    if (!existing) return candidate;
+    counter += 1;
+    candidate = `${base}-${counter}`.slice(0, FIELD_LIMITS.usernameMax);
+  }
+}
+
+const PROJECT_SELECT_WITH_AUTHOR = `
+  SELECT p.*,
+         u.display_name AS author_name,
+         u.username AS author_username,
+         u.avatar_url AS author_avatar_url
+  FROM projects p
+  JOIN users u ON u.id = p.user_id
+`;
 
 // -----------------------------------------------------------------------------
 // Health Check
 // -----------------------------------------------------------------------------
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, database: 'sqlite' });
+  res.json({ ok: true, database: 'sqlite', schema: 'users-projects' });
 });
 
 // -----------------------------------------------------------------------------
 // Authentication (Email & Password with scrypt + hashed Bearer session tokens)
 // -----------------------------------------------------------------------------
 app.post('/api/auth/register', (req, res) => {
-  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const email =
+    typeof req.body?.email === 'string'
+      ? req.body.email.trim().toLowerCase()
+      : '';
+  const password =
+    typeof req.body?.password === 'string' ? req.body.password : '';
+  const displayName =
+    typeof req.body?.displayName === 'string'
+      ? req.body.displayName.trim().slice(0, FIELD_LIMITS.displayNameMax)
+      : '';
 
   if (!isValidEmail(email)) {
     res.status(400).json({ error: 'Please enter a valid email address.' });
     return;
   }
   if (password.length < 8 || password.length > 128) {
-    res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
+    res
+      .status(400)
+      .json({ error: 'Password must be between 8 and 128 characters.' });
     return;
   }
+  const safeName =
+    displayName.length >= 2
+      ? displayName
+      : email.split('@')[0].slice(0, FIELD_LIMITS.displayNameMax) || 'Creator';
 
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  const existing = db
+    .prepare('SELECT id FROM users WHERE email = ?')
+    .get(email);
   if (existing) {
-    res.status(409).json({ error: 'An account with this email already exists.' });
+    res
+      .status(409)
+      .json({ error: 'An account with this email already exists.' });
     return;
   }
 
   const userId = `usr-${crypto.randomUUID()}`;
+  const username = ensureUniqueUsername(safeName);
   const passwordHash = hashPassword(password);
   const now = new Date().toISOString();
 
   db.prepare(
-    'INSERT INTO users (id, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(userId, email, passwordHash, 'architect', now);
+    `INSERT INTO users (
+      id, username, display_name, email, password_hash, role,
+      city, country, discipline, bio, website_url, avatar_url, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, '', '', 'Multidisciplinary', '', '', '', ?, ?)`
+  ).run(userId, username, safeName, email, passwordHash, 'creator', now, now);
 
+  const userRow = db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .get(userId) as Record<string, unknown>;
   const session = createSession(userId);
+
   res.status(201).json({
     token: session.token,
-    user: { id: userId, email, role: 'architect' },
+    user: mapPrivateUserRow(userRow),
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const email =
+    typeof req.body?.email === 'string'
+      ? req.body.email.trim().toLowerCase()
+      : '';
+  const password =
+    typeof req.body?.password === 'string' ? req.body.password : '';
 
   if (!email || !password) {
     res.status(400).json({ error: 'Email and password are required.' });
@@ -140,170 +201,188 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   const userRow = db
-    .prepare('SELECT id, email, password_hash, role FROM users WHERE email = ?')
-    .get(email) as
-    | { id: string; email: string; password_hash: string; role: string }
-    | undefined;
+    .prepare('SELECT * FROM users WHERE email = ?')
+    .get(email) as Record<string, unknown> | undefined;
 
-  if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+  if (
+    !userRow ||
+    !verifyPassword(password, String(userRow.password_hash || ''))
+  ) {
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
 
-  const session = createSession(userRow.id);
+  const session = createSession(String(userRow.id));
   res.json({
     token: session.token,
-    user: { id: userRow.id, email: userRow.email, role: userRow.role },
+    user: mapPrivateUserRow(userRow),
   });
 });
 
-app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res: Response) => {
-  if (req.rawToken) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(req.rawToken));
+app.post(
+  '/api/auth/logout',
+  requireAuth,
+  (req: AuthedRequest, res: Response) => {
+    if (req.rawToken) {
+      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(
+        hashToken(req.rawToken)
+      );
+    }
+    res.json({ ok: true });
   }
-  res.json({ ok: true });
-});
+);
 
 app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
-  const user = req.user!;
-  const studioRow = db
-    .prepare('SELECT * FROM studios WHERE owner_id = ?')
-    .get(user.id) as Record<string, unknown> | undefined;
+  const userId = req.user!.id;
+  const userRow = db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .get(userId) as Record<string, unknown> | undefined;
+
+  if (!userRow) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
 
   const projectRows = db
-    .prepare('SELECT * FROM projects WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 100')
-    .all(user.id) as Record<string, unknown>[];
+    .prepare(
+      `${PROJECT_SELECT_WITH_AUTHOR}
+       WHERE p.user_id = ?
+       ORDER BY p.updated_at DESC
+       LIMIT 200`
+    )
+    .all(userId) as Record<string, unknown>[];
 
   res.json({
-    user,
-    studio: studioRow ? mapStudioRow(studioRow) : null,
+    user: mapPrivateUserRow(userRow),
     myProjects: projectRows.map(mapProjectRow),
   });
 });
 
 // -----------------------------------------------------------------------------
-// Studios (Public read with zero PII, owner write)
+// Users / Creators (Public read with zero PII, owner write)
 // -----------------------------------------------------------------------------
-app.get('/api/studios', (_req, res) => {
+app.get('/api/users', (_req, res) => {
   const rows = db
-    .prepare('SELECT * FROM studios ORDER BY updated_at DESC LIMIT 100')
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.city, u.country,
+              u.discipline, u.bio, u.website_url, u.avatar_url,
+              u.created_at, u.updated_at,
+              COUNT(CASE WHEN p.published = 1 THEN 1 END) AS project_count
+       FROM users u
+       LEFT JOIN projects p ON p.user_id = u.id
+       GROUP BY u.id
+       ORDER BY project_count DESC, u.updated_at DESC
+       LIMIT 100`
+    )
     .all() as Record<string, unknown>[];
-  res.json({ studios: rows.map(mapStudioRow) });
+
+  res.json({ users: rows.map(mapPublicUserRow) });
 });
 
-app.put('/api/studios/me', requireAuth, (req: AuthedRequest, res: Response) => {
-  const user = req.user!;
+app.get('/api/users/:id/projects', (req, res) => {
+  const userId = String(req.params.id);
+  const rows = db
+    .prepare(
+      `${PROJECT_SELECT_WITH_AUTHOR}
+       WHERE p.user_id = ? AND p.published = 1
+       ORDER BY p.updated_at DESC
+       LIMIT 200`
+    )
+    .all(userId) as Record<string, unknown>[];
+  res.json({ projects: rows.map(mapProjectRow) });
+});
+
+app.put('/api/users/me', requireAuth, (req: AuthedRequest, res: Response) => {
+  const userId = req.user!.id;
   const body = req.body ?? {};
 
-  const studioName =
-    typeof body.studioName === 'string'
-      ? body.studioName.trim().slice(0, FIELD_LIMITS.studioNameMax)
+  const displayName =
+    typeof body.displayName === 'string'
+      ? body.displayName.trim().slice(0, FIELD_LIMITS.displayNameMax)
       : '';
-  const leadArchitect =
-    typeof body.leadArchitect === 'string'
-      ? body.leadArchitect.trim().slice(0, FIELD_LIMITS.leadArchitectMax)
-      : '';
+  const rawUsername =
+    typeof body.username === 'string' ? body.username.trim() : '';
   const city =
-    typeof body.city === 'string' ? body.city.trim().slice(0, FIELD_LIMITS.cityMax) : '';
+    typeof body.city === 'string'
+      ? body.city.trim().slice(0, FIELD_LIMITS.cityMax)
+      : '';
   const country =
     typeof body.country === 'string'
       ? body.country.trim().slice(0, FIELD_LIMITS.countryMax)
       : '';
   const bio =
-    typeof body.bio === 'string' ? body.bio.trim().slice(0, FIELD_LIMITS.bioMax) : '';
+    typeof body.bio === 'string'
+      ? body.bio.trim().slice(0, FIELD_LIMITS.bioMax)
+      : '';
   const discipline =
     typeof body.discipline === 'string' &&
-    DISCIPLINE_OPTIONS.includes(body.discipline as (typeof DISCIPLINE_OPTIONS)[number])
+    DISCIPLINE_OPTIONS.includes(
+      body.discipline as (typeof DISCIPLINE_OPTIONS)[number]
+    )
       ? body.discipline
       : 'Multidisciplinary';
   const websiteUrl = sanitizeUrl(body.websiteUrl, FIELD_LIMITS.websiteUrlMax);
   const avatarUrl = sanitizeUrl(body.avatarUrl, FIELD_LIMITS.avatarUrlMax);
-  const foundedYear =
-    typeof body.foundedYear === 'number' &&
-    Number.isInteger(body.foundedYear) &&
-    body.foundedYear >= 1900 &&
-    body.foundedYear <= 2100
-      ? body.foundedYear
-      : null;
 
-  if (studioName.length < 2 || leadArchitect.length < 2 || city.length < 2 || country.length < 2) {
-    res.status(400).json({
-      error: 'Studio name, lead architect, city, and country must each be at least 2 characters.',
-    });
+  if (displayName.length < 2) {
+    res
+      .status(400)
+      .json({ error: 'Display name must be at least 2 characters.' });
     return;
   }
 
+  const username = ensureUniqueUsername(rawUsername || displayName, userId);
   const now = new Date().toISOString();
-  const existing = db
-    .prepare('SELECT id FROM studios WHERE owner_id = ?')
-    .get(user.id) as { id: string } | undefined;
 
-  let studioId: string;
-  if (existing) {
-    studioId = existing.id;
-    db.prepare(
-      `UPDATE studios
-       SET studio_name = ?, lead_architect = ?, city = ?, country = ?,
-           discipline = ?, bio = ?, website_url = ?, avatar_url = ?,
-           founded_year = ?, updated_at = ?
-       WHERE id = ? AND owner_id = ?`
-    ).run(
-      studioName,
-      leadArchitect,
-      city,
-      country,
-      discipline,
-      bio,
-      websiteUrl,
-      avatarUrl,
-      foundedYear,
-      now,
-      studioId,
-      user.id
-    );
-    // Keep studio name in sync on owned projects
-    db.prepare('UPDATE projects SET studio_name = ? WHERE studio_id = ? AND owner_id = ?').run(
-      studioName,
-      studioId,
-      user.id
-    );
-  } else {
-    studioId = sanitizeId(`studio-${studioName}-${crypto.randomBytes(3).toString('hex')}`);
-    db.prepare(
-      `INSERT INTO studios (
-        id, owner_id, studio_name, lead_architect, city, country,
-        discipline, bio, website_url, avatar_url, founded_year, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      studioId,
-      user.id,
-      studioName,
-      leadArchitect,
-      city,
-      country,
-      discipline,
-      bio,
-      websiteUrl,
-      avatarUrl,
-      foundedYear,
-      now,
-      now
-    );
-  }
+  db.prepare(
+    `UPDATE users
+     SET display_name = ?, username = ?, city = ?, country = ?,
+         discipline = ?, bio = ?, website_url = ?, avatar_url = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    displayName,
+    username,
+    city,
+    country,
+    discipline,
+    bio,
+    websiteUrl,
+    avatarUrl,
+    now,
+    userId
+  );
 
   const saved = db
-    .prepare('SELECT * FROM studios WHERE id = ?')
-    .get(studioId) as Record<string, unknown>;
-  res.json({ studio: mapStudioRow(saved) });
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .get(userId) as Record<string, unknown>;
+  res.json({ user: mapPrivateUserRow(saved) });
 });
 
 // -----------------------------------------------------------------------------
-// Projects (Public published feed, owner-protected CRUD)
+// Projects (Public published feed with optional ?userId=, owner-protected CRUD)
 // -----------------------------------------------------------------------------
-app.get('/api/projects', (_req, res) => {
-  const rows = db
-    .prepare('SELECT * FROM projects WHERE published = 1 ORDER BY updated_at DESC LIMIT 100')
-    .all() as Record<string, unknown>[];
+app.get('/api/projects', (req, res) => {
+  const userIdFilter =
+    typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+
+  const rows = userIdFilter
+    ? (db
+        .prepare(
+          `${PROJECT_SELECT_WITH_AUTHOR}
+           WHERE p.published = 1 AND p.user_id = ?
+           ORDER BY p.updated_at DESC
+           LIMIT 200`
+        )
+        .all(userIdFilter) as Record<string, unknown>[])
+    : (db
+        .prepare(
+          `${PROJECT_SELECT_WITH_AUTHOR}
+           WHERE p.published = 1
+           ORDER BY p.updated_at DESC
+           LIMIT 200`
+        )
+        .all() as Record<string, unknown>[]);
+
   res.json({ projects: rows.map(mapProjectRow) });
 });
 
@@ -313,7 +392,9 @@ function parseAndValidateProjectBody(body: Record<string, unknown>) {
       ? body.title.trim().slice(0, FIELD_LIMITS.projectTitleMax)
       : '';
   const city =
-    typeof body.city === 'string' ? body.city.trim().slice(0, FIELD_LIMITS.cityMax) : '';
+    typeof body.city === 'string'
+      ? body.city.trim().slice(0, FIELD_LIMITS.cityMax)
+      : '';
   const country =
     typeof body.country === 'string'
       ? body.country.trim().slice(0, FIELD_LIMITS.countryMax)
@@ -328,7 +409,9 @@ function parseAndValidateProjectBody(body: Record<string, unknown>) {
       : '';
   const typology =
     typeof body.typology === 'string' &&
-    TYPOLOGY_OPTIONS.includes(body.typology as (typeof TYPOLOGY_OPTIONS)[number])
+    TYPOLOGY_OPTIONS.includes(
+      body.typology as (typeof TYPOLOGY_OPTIONS)[number]
+    )
       ? body.typology
       : null;
   const region =
@@ -342,12 +425,16 @@ function parseAndValidateProjectBody(body: Record<string, unknown>) {
   const lng = Number(body.lng);
   const published = body.published === false ? 0 : 1;
 
-  if (title.length < 2) return { error: 'Project title must be at least 2 characters.' };
-  if (city.length < 2 || country.length < 2) return { error: 'City and country are required.' };
+  if (title.length < 2)
+    return { error: 'Project title must be at least 2 characters.' };
+  if (city.length < 2 || country.length < 2)
+    return { error: 'City and country are required.' };
   if (!typology) return { error: 'Please select a valid typology.' };
   if (!region) return { error: 'Please select a valid world region.' };
   if (summary.length < 10) {
-    return { error: 'Please include a project description of at least 10 characters.' };
+    return {
+      error: 'Please include a project description of at least 10 characters.',
+    };
   }
   if (!Number.isFinite(year) || year < 1900 || year > 2100) {
     return { error: 'Completion year must be between 1900 and 2100.' };
@@ -374,7 +461,10 @@ function parseAndValidateProjectBody(body: Record<string, unknown>) {
         .slice(0, FIELD_LIMITS.maxMaterials)
     : [];
 
-  const coverImageUrl = sanitizeUrl(body.coverImageUrl, FIELD_LIMITS.coverImageUrlMax);
+  const coverImageUrl = sanitizeUrl(
+    body.coverImageUrl,
+    FIELD_LIMITS.coverImageUrlMax
+  );
   const rawGallery = Array.isArray(body.galleryUrls)
     ? body.galleryUrls
         .map((u) => sanitizeUrl(u, FIELD_LIMITS.coverImageUrlMax))
@@ -406,15 +496,7 @@ function parseAndValidateProjectBody(body: Record<string, unknown>) {
 }
 
 app.post('/api/projects', requireAuth, (req: AuthedRequest, res: Response) => {
-  const user = req.user!;
-  const studio = db
-    .prepare('SELECT id, studio_name FROM studios WHERE owner_id = ?')
-    .get(user.id) as { id: string; studio_name: string } | undefined;
-
-  if (!studio) {
-    res.status(400).json({ error: 'Create your studio profile before publishing a project.' });
-    return;
-  }
+  const userId = req.user!.id;
 
   const parsed = parseAndValidateProjectBody(req.body ?? {});
   if ('error' in parsed) {
@@ -428,15 +510,13 @@ app.post('/api/projects', requireAuth, (req: AuthedRequest, res: Response) => {
 
   db.prepare(
     `INSERT INTO projects (
-      id, owner_id, studio_id, studio_name, title, typology, year, area_sqm,
+      id, user_id, title, typology, year, area_sqm,
       city, country, region, lat, lng, address_label, summary,
       materials_json, cover_image_url, gallery_urls_json, published, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     projectId,
-    user.id,
-    studio.id,
-    studio.studio_name,
+    userId,
     d.title,
     d.typology,
     d.year,
@@ -457,89 +537,100 @@ app.post('/api/projects', requireAuth, (req: AuthedRequest, res: Response) => {
   );
 
   const saved = db
-    .prepare('SELECT * FROM projects WHERE id = ?')
+    .prepare(`${PROJECT_SELECT_WITH_AUTHOR} WHERE p.id = ?`)
     .get(projectId) as Record<string, unknown>;
   res.status(201).json({ project: mapProjectRow(saved) });
 });
 
-app.put('/api/projects/:id', requireAuth, (req: AuthedRequest, res: Response) => {
-  const user = req.user!;
-  const projectId = req.params.id;
-  const existing = db
-    .prepare('SELECT owner_id, studio_name FROM projects WHERE id = ?')
-    .get(projectId) as { owner_id: string; studio_name: string } | undefined;
+app.put(
+  '/api/projects/:id',
+  requireAuth,
+  (req: AuthedRequest, res: Response) => {
+    const userId = req.user!.id;
+    const projectId = String(req.params.id);
+    const existing = db
+      .prepare('SELECT user_id FROM projects WHERE id = ?')
+      .get(projectId) as { user_id: string } | undefined;
 
-  if (!existing) {
-    res.status(404).json({ error: 'Project not found.' });
-    return;
+    if (!existing) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    if (existing.user_id !== userId) {
+      res.status(403).json({ error: 'You can only edit your own projects.' });
+      return;
+    }
+
+    const parsed = parseAndValidateProjectBody(req.body ?? {});
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+
+    const d = parsed.data;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `UPDATE projects
+       SET title = ?, typology = ?, year = ?, area_sqm = ?,
+           city = ?, country = ?, region = ?, lat = ?, lng = ?,
+           address_label = ?, summary = ?, materials_json = ?,
+           cover_image_url = ?, gallery_urls_json = ?, published = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`
+    ).run(
+      d.title,
+      d.typology,
+      d.year,
+      d.areaSqm,
+      d.city,
+      d.country,
+      d.region,
+      d.lat,
+      d.lng,
+      d.addressLabel,
+      d.summary,
+      JSON.stringify(d.materials),
+      d.coverImageUrl,
+      JSON.stringify(d.galleryUrls),
+      d.published,
+      now,
+      projectId,
+      userId
+    );
+
+    const saved = db
+      .prepare(`${PROJECT_SELECT_WITH_AUTHOR} WHERE p.id = ?`)
+      .get(projectId) as Record<string, unknown>;
+    res.json({ project: mapProjectRow(saved) });
   }
-  if (existing.owner_id !== user.id) {
-    res.status(403).json({ error: 'You can only edit your own projects.' });
-    return;
+);
+
+app.delete(
+  '/api/projects/:id',
+  requireAuth,
+  (req: AuthedRequest, res: Response) => {
+    const userId = req.user!.id;
+    const projectId = String(req.params.id);
+    const existing = db
+      .prepare('SELECT user_id FROM projects WHERE id = ?')
+      .get(projectId) as { user_id: string } | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    if (existing.user_id !== userId) {
+      res.status(403).json({ error: 'You can only delete your own projects.' });
+      return;
+    }
+
+    db.prepare('DELETE FROM projects WHERE id = ? AND user_id = ?').run(
+      projectId,
+      userId
+    );
+    res.json({ ok: true });
   }
-
-  const parsed = parseAndValidateProjectBody(req.body ?? {});
-  if ('error' in parsed) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-
-  const d = parsed.data;
-  const now = new Date().toISOString();
-
-  db.prepare(
-    `UPDATE projects
-     SET title = ?, typology = ?, year = ?, area_sqm = ?,
-         city = ?, country = ?, region = ?, lat = ?, lng = ?,
-         address_label = ?, summary = ?, materials_json = ?,
-         cover_image_url = ?, gallery_urls_json = ?, published = ?, updated_at = ?
-     WHERE id = ? AND owner_id = ?`
-  ).run(
-    d.title,
-    d.typology,
-    d.year,
-    d.areaSqm,
-    d.city,
-    d.country,
-    d.region,
-    d.lat,
-    d.lng,
-    d.addressLabel,
-    d.summary,
-    JSON.stringify(d.materials),
-    d.coverImageUrl,
-    JSON.stringify(d.galleryUrls),
-    d.published,
-    now,
-    projectId,
-    user.id
-  );
-
-  const saved = db
-    .prepare('SELECT * FROM projects WHERE id = ?')
-    .get(projectId) as Record<string, unknown>;
-  res.json({ project: mapProjectRow(saved) });
-});
-
-app.delete('/api/projects/:id', requireAuth, (req: AuthedRequest, res: Response) => {
-  const user = req.user!;
-  const projectId = req.params.id;
-  const existing = db
-    .prepare('SELECT owner_id FROM projects WHERE id = ?')
-    .get(projectId) as { owner_id: string } | undefined;
-
-  if (!existing) {
-    res.status(404).json({ error: 'Project not found.' });
-    return;
-  }
-  if (existing.owner_id !== user.id) {
-    res.status(403).json({ error: 'You can only delete your own projects.' });
-    return;
-  }
-
-  db.prepare('DELETE FROM projects WHERE id = ? AND owner_id = ?').run(projectId, user.id);
-  res.json({ ok: true });
-});
+);
 
 // -----------------------------------------------------------------------------
 // Vite Dev Middleware / Production Static Assets
@@ -555,7 +646,9 @@ async function startServer() {
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
       } else {
-        res.status(404).send('Build output not found. Run npm run build first.');
+        res
+          .status(404)
+          .send('Build output not found. Run npm run build first.');
       }
     });
   } else {

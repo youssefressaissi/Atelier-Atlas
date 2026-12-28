@@ -5,7 +5,7 @@ export type ProjectTypology =
   | 'Cultural'
   | 'Workspace';
 
-export type StudioDiscipline = ProjectTypology | 'Multidisciplinary';
+export type CreatorDiscipline = ProjectTypology | 'Multidisciplinary';
 
 export type WorldRegion =
   | 'Europe'
@@ -14,36 +14,36 @@ export type WorldRegion =
   | 'Latin America'
   | 'Middle East & Africa';
 
-export type AppView = 'explore' | 'map' | 'architects' | 'studio';
+export type AppView = 'map' | 'creators' | 'profile';
 
-export interface AuthUser {
+/** Public user profile (never contains email or password hash) */
+export interface PublicUserProfile {
   id: string;
+  username: string;
+  displayName: string;
+  city: string;
+  country: string;
+  discipline: CreatorDiscipline;
+  bio: string;
+  websiteUrl?: string;
+  avatarUrl?: string;
+  projectCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** Private authenticated user record (returned only to the signed-in owner) */
+export interface AuthUser extends PublicUserProfile {
   email: string;
   role: string;
 }
 
-export interface StudioProfile {
-  id: string;
-  ownerId: string;
-  studioName: string;
-  leadArchitect: string;
-  city: string;
-  country: string;
-  discipline: StudioDiscipline;
-  bio: string;
-  websiteUrl?: string;
-  avatarUrl?: string;
-  foundedYear?: number;
-  createdAt?: string;
-  updatedAt?: string;
-  isSeededPreview?: boolean;
-}
-
 export interface ProjectRecord {
   id: string;
-  ownerId: string;
-  studioId: string;
-  studioName: string;
+  userId: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatarUrl?: string;
   title: string;
   typology: ProjectTypology;
   year: number;
@@ -61,7 +61,6 @@ export interface ProjectRecord {
   published: boolean;
   createdAt?: string;
   updatedAt?: string;
-  isSeededPreview?: boolean;
 }
 
 export interface ProjectFilters {
@@ -78,7 +77,7 @@ export const TYPOLOGY_OPTIONS: ProjectTypology[] = [
   'Workspace',
 ];
 
-export const DISCIPLINE_OPTIONS: StudioDiscipline[] = [
+export const DISCIPLINE_OPTIONS: CreatorDiscipline[] = [
   'Residential',
   'Hospitality',
   'Retail',
@@ -96,8 +95,8 @@ export const REGION_OPTIONS: WorldRegion[] = [
 ];
 
 export const FIELD_LIMITS = {
-  studioNameMax: 100,
-  leadArchitectMax: 100,
+  displayNameMax: 80,
+  usernameMax: 50,
   cityMax: 80,
   countryMax: 80,
   bioMax: 800,

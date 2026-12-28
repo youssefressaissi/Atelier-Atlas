@@ -1,32 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Compass, MapPin } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Compass,
+  ExternalLink,
+  Globe,
+  MapPin,
+} from 'lucide-react';
 import {
   AppView,
   AuthUser,
   ProjectFilters,
   ProjectRecord,
-  StudioProfile,
+  PublicUserProfile,
 } from './types';
 import {
   fetchMyWorkspace,
   fetchPublishedProjects,
-  fetchPublicStudios,
-  loginArchitect,
-  logoutArchitect,
-  registerArchitect,
+  fetchPublicUsers,
+  loginUser,
+  logoutUser,
+  registerUser,
 } from './lib/apiClient';
-import {
-  HERO_IMAGE_URL,
-  SHOWCASE_PROJECTS,
-  SHOWCASE_STUDIOS,
-} from './data/showcaseData';
+import { SHOWCASE_PROJECTS, SHOWCASE_USERS } from './data/showcaseData';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { FilterBar } from './components/FilterBar';
 import { WorldAtlasMap } from './components/WorldAtlasMap';
 import { MonographLightbox } from './components/MonographLightbox';
-import { StudioModal } from './components/StudioModal';
-import { StudioWorkspace } from './components/StudioWorkspace';
+import { CreatorWorkspace } from './components/CreatorWorkspace';
 import { ArchImage } from './components/ArchImage';
 
 interface ToastState {
@@ -35,35 +37,33 @@ interface ToastState {
 }
 
 function AtelierAtlasApp() {
-  const [activeView, setActiveView] = useState<AppView>('explore');
+  // Landing directly on the interactive world map
+  const [activeView, setActiveView] = useState<AppView>('map');
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
-  // Auth & architect account state (session token lives in JS memory only)
+  // Authenticated user state (session token lives in JS memory only)
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [authReady] = useState(true);
-  const [myStudio, setMyStudio] = useState<StudioProfile | null>(null);
   const [myProjects, setMyProjects] = useState<ProjectRecord[]>([]);
   const [autoOpenProjectForm, setAutoOpenProjectForm] = useState(false);
 
-  // Live SQLite catalog (falls back to bundled showcase data if API unavailable)
+  // Public catalog from SQLite (fallback to showcase data only if API unreachable)
   const [liveProjects, setLiveProjects] = useState<ProjectRecord[]>([]);
-  const [liveStudios, setLiveStudios] = useState<StudioProfile[]>([]);
+  const [liveUsers, setLiveUsers] = useState<PublicUserProfile[]>([]);
   const [apiLoaded, setApiLoaded] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
 
-  // Selection, filtering, modals
+  // Filters, map selection, and lightbox
   const [filters, setFilters] = useState<ProjectFilters>({
     typology: 'All',
     region: 'All',
     searchQuery: '',
   });
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    SHOWCASE_PROJECTS[0].id
+    null
   );
   const [lightboxProject, setLightboxProject] = useState<ProjectRecord | null>(
     null
   );
-  const [activeStudioModal, setActiveStudioModal] =
-    useState<StudioProfile | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const showToast = useCallback(
@@ -76,21 +76,16 @@ function AtelierAtlasApp() {
     []
   );
 
-  // Fetch public discovery catalog from local SQLite API
+  // Fetch public catalog from SQLite API on boot
   useEffect(() => {
     let active = true;
 
-    Promise.all([fetchPublishedProjects(), fetchPublicStudios()])
-      .then(([projects, studios]) => {
+    Promise.all([fetchPublishedProjects(), fetchPublicUsers()])
+      .then(([projects, users]) => {
         if (!active) return;
         setLiveProjects(projects);
-        setLiveStudios(studios);
+        setLiveUsers(users);
         setApiLoaded(true);
-        if (projects.length > 0) {
-          setSelectedProjectId((prev) =>
-            prev && projects.some((p) => p.id === prev) ? prev : projects[0].id
-          );
-        }
       })
       .catch((err) => {
         console.error('Unable to load catalog from local API:', err);
@@ -104,17 +99,39 @@ function AtelierAtlasApp() {
     };
   }, []);
 
+  const refreshPublicCatalog = useCallback(async () => {
+    try {
+      const [projects, users] = await Promise.all([
+        fetchPublishedProjects(),
+        fetchPublicUsers(),
+      ]);
+      setLiveProjects(projects);
+      setLiveUsers(users);
+      setApiLoaded(true);
+    } catch (err) {
+      console.error('Failed to refresh public catalog:', err);
+    }
+  }, []);
+
   const allProjects = useMemo(() => {
     return apiLoaded ? liveProjects : SHOWCASE_PROJECTS;
   }, [apiLoaded, liveProjects]);
 
-  const allStudios = useMemo(() => {
-    return apiLoaded ? liveStudios : SHOWCASE_STUDIOS;
-  }, [apiLoaded, liveStudios]);
+  const allUsers = useMemo(() => {
+    return apiLoaded ? liveUsers : SHOWCASE_USERS;
+  }, [apiLoaded, liveUsers]);
 
-  const filteredProjects = useMemo(() => {
+  const selectedCreator = useMemo(() => {
+    if (!selectedUserId) return null;
+    return allUsers.find((u) => u.id === selectedUserId) ?? null;
+  }, [allUsers, selectedUserId]);
+
+  const visibleProjects = useMemo(() => {
     const q = filters.searchQuery.trim().toLowerCase();
     return allProjects.filter((project) => {
+      if (selectedUserId && project.userId !== selectedUserId) {
+        return false;
+      }
       if (filters.typology !== 'All' && project.typology !== filters.typology) {
         return false;
       }
@@ -122,77 +139,79 @@ function AtelierAtlasApp() {
         return false;
       }
       if (q) {
-        const hay = `${project.title} ${project.studioName} ${project.city} ${project.country} ${project.materials.join(' ')}`.toLowerCase();
+        const hay = `${project.title} ${project.authorName} ${project.city} ${project.country} ${project.materials.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [allProjects, filters]);
+  }, [allProjects, selectedUserId, filters]);
 
-  const uniqueCountries = useMemo(() => {
-    return new Set(allProjects.map((p) => p.country)).size;
-  }, [allProjects]);
+  const handleSelectCreator = useCallback((userId: string | null) => {
+    setSelectedUserId(userId);
+    setSelectedProjectId(null);
+    setActiveView('map');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleResetToGlobalMap = useCallback(() => {
+    setSelectedUserId(null);
+    setSelectedProjectId(null);
+    setFilters({ typology: 'All', region: 'All', searchQuery: '' });
+    setActiveView('map');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const handleLogin = useCallback(
     async (email: string, password: string) => {
-      await loginArchitect(email, password);
+      await loginUser(email, password);
       const workspace = await fetchMyWorkspace();
       setUser(workspace.user);
-      setMyStudio(workspace.studio);
       setMyProjects(workspace.myProjects);
-      showToast('Signed in to your studio workspace.', 'success');
+      showToast('Signed in.', 'success');
     },
     [showToast]
   );
 
   const handleRegister = useCallback(
-    async (email: string, password: string) => {
-      const res = await registerArchitect(email, password);
+    async (email: string, password: string, displayName: string) => {
+      const res = await registerUser(email, password, displayName);
       setUser(res.user);
-      setMyStudio(null);
       setMyProjects([]);
-      showToast('Architect account created.', 'success');
+      await refreshPublicCatalog();
+      showToast('Account created.', 'success');
     },
-    [showToast]
+    [refreshPublicCatalog, showToast]
   );
 
   const handleSignOut = useCallback(async () => {
-    await logoutArchitect();
+    await logoutUser();
     setUser(null);
-    setMyStudio(null);
     setMyProjects([]);
     showToast('Signed out.', 'success');
-    setActiveView('explore');
+    setActiveView('map');
   }, [showToast]);
 
   const handlePrimaryAction = useCallback(() => {
-    setActiveView('studio');
-    if (user && myStudio) {
+    setActiveView('profile');
+    if (user) {
       setAutoOpenProjectForm(true);
     }
-  }, [user, myStudio]);
-
-  const handleOpenStudioById = useCallback(
-    (studioId: string) => {
-      const found = allStudios.find((s) => s.id === studioId) ?? null;
-      if (found) setActiveStudioModal(found);
-    },
-    [allStudios]
-  );
+  }, [user]);
 
   const handleLocateOnMap = useCallback((project: ProjectRecord) => {
+    setSelectedUserId(null);
     setSelectedProjectId(project.id);
     setActiveView('map');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleStudioSaved = useCallback((studio: StudioProfile) => {
-    setMyStudio(studio);
-    setLiveStudios((prev) => {
-      const rest = prev.filter((s) => s.id !== studio.id);
-      return [studio, ...rest];
-    });
-  }, []);
+  const handleProfileSaved = useCallback(
+    (updated: AuthUser) => {
+      setUser(updated);
+      void refreshPublicCatalog();
+    },
+    [refreshPublicCatalog]
+  );
 
   const handleProjectSaved = useCallback(
     (project: ProjectRecord, isEdit: boolean) => {
@@ -201,296 +220,228 @@ function AtelierAtlasApp() {
           ? prev.map((p) => (p.id === project.id ? project : p))
           : [project, ...prev]
       );
-      setLiveProjects((prev) => {
-        const without = prev.filter((p) => p.id !== project.id);
-        return project.published ? [project, ...without] : without;
-      });
       if (project.published) {
         setSelectedProjectId(project.id);
       }
+      void refreshPublicCatalog();
     },
-    []
+    [refreshPublicCatalog]
   );
 
-  const handleProjectDeleted = useCallback((projectId: string) => {
-    setMyProjects((prev) => prev.filter((p) => p.id !== projectId));
-    setLiveProjects((prev) => prev.filter((p) => p.id !== projectId));
-    setSelectedProjectId((prev) => (prev === projectId ? null : prev));
-  }, []);
+  const handleProjectDeleted = useCallback(
+    (projectId: string) => {
+      setMyProjects((prev) => prev.filter((p) => p.id !== projectId));
+      setSelectedProjectId((prev) => (prev === projectId ? null : prev));
+      void refreshPublicCatalog();
+    },
+    [refreshPublicCatalog]
+  );
 
-  const lightboxStudio = lightboxProject
-    ? allStudios.find((s) => s.id === lightboxProject.studioId) ?? null
+  const lightboxAuthor = lightboxProject
+    ? allUsers.find((u) => u.id === lightboxProject.userId) ?? null
     : null;
 
   return (
     <div className="min-h-screen bg-[#080808] text-[#F4F2EE]">
+      <Header
+        activeView={activeView}
+        onNavigate={setActiveView}
+        onResetToGlobalMap={handleResetToGlobalMap}
+        onPrimaryAction={handlePrimaryAction}
+        isSignedIn={Boolean(user)}
+      />
 
-        <Header
-          activeView={activeView}
-          onNavigate={setActiveView}
-          onPrimaryAction={handlePrimaryAction}
-          isSignedIn={Boolean(user)}
-        />
-
-        <main className="mx-auto max-w-[1440px] px-5 sm:px-8">
-          {/* EXPLORE VIEW: Split Editorial Hero + Interactive World Atlas + Bento Gallery */}
-          {activeView === 'explore' && (
-            <>
-              {/* Split-screen hero */}
-              <section className="grid gap-8 border-b border-white/[0.09] py-10 lg:grid-cols-[1fr_1.15fr] lg:items-stretch lg:gap-12 lg:py-16">
-                <div className="flex flex-col justify-center">
-                  <p className="text-xs text-[#C9A96E]">
-                    Global Interior Architecture Collective
-                  </p>
-                  <h1 className="mt-4 max-w-xl font-display text-[clamp(2.65rem,5vw,4.35rem)] font-normal leading-[1.03] tracking-tight text-[#F4F2EE]">
-                    Interior spaces, anchored to place
-                  </h1>
-                  <p className="mt-6 max-w-md text-[15px] leading-[1.68] text-[#9A968F]">
-                    Explore completed residences, sanctuaries, and galleries pinned by independent architects onto an interactive dark world map.
-                  </p>
-
-                  <div className="mt-8 flex flex-wrap items-center gap-4">
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('map')}
-                      className="inline-flex items-center gap-2 bg-[#C9A96E] px-6 py-3 text-xs font-medium text-[#080808] transition-colors duration-200 hover:bg-[#D8BA82] whitespace-nowrap"
-                    >
-                      Explore World Map
-                      <ArrowUpRight className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('studio')}
-                      className="border border-white/[0.16] px-6 py-3 text-xs font-medium text-[#F4F2EE] transition-colors duration-200 hover:border-[#C9A96E] hover:text-[#C9A96E] whitespace-nowrap"
-                    >
-                      Submit Your Work
-                    </button>
+      <main className="mx-auto max-w-[1440px] px-5 sm:px-8">
+        {/* PRIMARY VIEW: Map-First Global Explorer & Per-User Maps */}
+        {activeView === 'map' && (
+          <section className="py-6">
+            {/* Active user profile banner OR global map header */}
+            {selectedCreator ? (
+              <div className="mb-5 flex flex-col gap-5 border-b border-white/[0.09] pb-6 md:flex-row md:items-center md:justify-between">
+                <div className="flex items-start gap-4">
+                  <div className="h-16 w-16 shrink-0 overflow-hidden border border-[#C9A96E]/50 bg-[#141416] sm:h-20 sm:w-20">
+                    <ArchImage
+                      src={selectedCreator.avatarUrl ?? ''}
+                      alt={selectedCreator.displayName}
+                      fallbackTitle={selectedCreator.displayName.slice(0, 2)}
+                      className="h-full w-full"
+                    />
                   </div>
-                </div>
-
-                <div className="relative min-h-[320px] overflow-hidden border border-white/[0.09] bg-[#111113] lg:min-h-[460px]">
-                  <ArchImage
-                    src={HERO_IMAGE_URL}
-                    alt="Zurichsee Reading Pavilion moody dark timber and concrete interior"
-                    fallbackTitle="Zurichsee Reading Pavilion"
-                    fallbackSubtitle="Zurich, Switzerland"
-                    loading="eager"
-                    className="h-full w-full"
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-6">
-                    <p className="text-[11px] text-[#F4F2EE]/80">
-                      Featured Monograph · Verre Noir · Zurich
+                  <div className="min-w-0">
+                    <p className="text-xs text-[#C9A96E]">
+                      Creator Map · {selectedCreator.discipline}
+                      {[selectedCreator.city, selectedCreator.country]
+                        .filter(Boolean)
+                        .join(', ')
+                        ? ` · ${[selectedCreator.city, selectedCreator.country]
+                            .filter(Boolean)
+                            .join(', ')}`
+                        : ''}
                     </p>
-                    <p className="mt-0.5 font-display text-2xl text-[#F4F2EE]">
-                      Zurichsee Reading Pavilion
-                    </p>
-                  </div>
-                </div>
-              </section>
-
-              {/* Full-width quiet metrics strip below hero split */}
-              <section
-                aria-label="Collective overview"
-                className="grid grid-cols-2 gap-6 border-b border-white/[0.09] py-6 sm:grid-cols-4"
-              >
-                <div>
-                  <p className="font-mono text-2xl tabular-nums text-[#F4F2EE]">
-                    {allProjects.length}
-                  </p>
-                  <p className="mt-1 text-xs text-[#9A968F]">Pinned Spaces</p>
-                </div>
-                <div>
-                  <p className="font-mono text-2xl tabular-nums text-[#F4F2EE]">
-                    {allStudios.length}
-                  </p>
-                  <p className="mt-1 text-xs text-[#9A968F]">Partner Studios</p>
-                </div>
-                <div>
-                  <p className="font-mono text-2xl tabular-nums text-[#F4F2EE]">
-                    {uniqueCountries}
-                  </p>
-                  <p className="mt-1 text-xs text-[#9A968F]">Countries</p>
-                </div>
-                <div>
-                  <p className="font-mono text-2xl tabular-nums text-[#F4F2EE]">
-                    2026
-                  </p>
-                  <p className="mt-1 text-xs text-[#9A968F]">Current Edition</p>
-                </div>
-              </section>
-
-              {/* Interactive Map & Synchronized List Split */}
-              <section className="py-12 lg:py-16">
-                <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="text-xs text-[#C9A96E]">Spatial Index</p>
-                    <h2 className="mt-1 font-display text-3xl font-normal text-[#F4F2EE] sm:text-4xl">
-                      Interactive World Atlas
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('map')}
-                    className="inline-flex items-center gap-1.5 text-xs text-[#C9A96E] hover:text-[#F4F2EE] whitespace-nowrap"
-                  >
-                    Open Fullscreen Map
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <FilterBar
-                  filters={filters}
-                  totalCount={filteredProjects.length}
-                  onChange={setFilters}
-                />
-
-                <div className="mt-6 grid gap-6 lg:grid-cols-[1.55fr_1fr] lg:items-stretch">
-                  <WorldAtlasMap
-                    projects={filteredProjects}
-                    selectedProjectId={selectedProjectId}
-                    onSelectProject={setSelectedProjectId}
-                    onOpenMonograph={setLightboxProject}
-                    className="h-[460px] lg:h-[580px]"
-                  />
-
-                  <div className="flex h-[460px] flex-col overflow-y-auto border border-white/[0.09] bg-[#0C0C0E] lg:h-[580px]">
-                    {loadingCatalog ? (
-                      <div className="space-y-4 p-5">
-                        {[1, 2, 3].map((n) => (
-                          <div
-                            key={n}
-                            className="h-24 animate-pulse bg-[#141416]"
-                          />
-                        ))}
-                      </div>
-                    ) : filteredProjects.length === 0 ? (
-                      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-                        <Compass
-                          className="mb-3 h-6 w-6 text-[#9A968F]"
-                          strokeWidth={1.3}
-                        />
-                        <p className="font-display text-xl text-[#F4F2EE]">
-                          No matching spaces
-                        </p>
-                        <p className="mt-1 text-xs text-[#9A968F]">
-                          Try broadening your region or typology filters.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFilters({
-                              typology: 'All',
-                              region: 'All',
-                              searchQuery: '',
-                            })
-                          }
-                          className="mt-4 border border-white/15 px-4 py-2 text-xs text-[#C9A96E] hover:border-[#C9A96E]"
-                        >
-                          Reset Filters
-                        </button>
-                      </div>
-                    ) : (
-                      <ul className="divide-y divide-white/[0.07]">
-                        {filteredProjects.map((project) => {
-                          const active = project.id === selectedProjectId;
-                          return (
-                            <li key={project.id}>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedProjectId(project.id)}
-                                className={`grid w-full grid-cols-[96px_1fr] gap-4 p-4 text-left transition-colors ${
-                                  active
-                                    ? 'bg-[#171614]'
-                                    : 'hover:bg-[#121214]'
-                                }`}
-                              >
-                                <ArchImage
-                                  src={project.coverImageUrl}
-                                  alt={project.title}
-                                  fallbackTitle={project.city}
-                                  className="aspect-[4/3] w-full"
-                                />
-                                <div className="flex min-w-0 flex-col justify-between">
-                                  <div>
-                                    <p className="truncate text-[11px] text-[#9A968F]">
-                                      {project.typology} · {project.year}
-                                    </p>
-                                    <h3
-                                      className={`mt-0.5 truncate font-display text-xl ${
-                                        active
-                                          ? 'text-[#C9A96E]'
-                                          : 'text-[#F4F2EE]'
-                                      }`}
-                                    >
-                                      {project.title}
-                                    </h3>
-                                    <p className="mt-0.5 truncate text-xs text-[#9A968F]">
-                                      {project.studioName} · {project.city},{' '}
-                                      {project.country}
-                                    </p>
-                                  </div>
-                                  <div className="mt-2 flex items-center justify-between">
-                                    <span className="font-mono text-[11px] tabular-nums text-[#9A968F]/80">
-                                      {project.areaSqm.toLocaleString()} m²
-                                    </span>
-                                    <span
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setLightboxProject(project);
-                                      }}
-                                      role="button"
-                                      tabIndex={0}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                          e.stopPropagation();
-                                          setLightboxProject(project);
-                                        }
-                                      }}
-                                      className="text-[11px] font-medium text-[#C9A96E] hover:text-[#F4F2EE]"
-                                    >
-                                      Monograph
-                                    </span>
-                                  </div>
-                                </div>
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                    <h1 className="mt-1 font-display text-3xl font-normal text-[#F4F2EE] sm:text-4xl">
+                      {selectedCreator.displayName}
+                    </h1>
+                    {selectedCreator.bio && (
+                      <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[#9A968F]">
+                        {selectedCreator.bio}
+                      </p>
                     )}
+                    {selectedCreator.websiteUrl &&
+                      selectedCreator.websiteUrl.startsWith('https://') && (
+                        <a
+                          href={selectedCreator.websiteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-2 inline-flex items-center gap-1 text-xs text-[#C9A96E] hover:text-[#F4F2EE]"
+                        >
+                          Visit Website
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
                   </div>
                 </div>
-              </section>
 
-              {/* Editorial Gallery Grid */}
-              <section className="border-t border-white/[0.09] py-12 lg:py-16">
-                <div className="mb-8 flex items-end justify-between">
-                  <div>
-                    <p className="text-xs text-[#C9A96E]">Selected Archive</p>
-                    <h2 className="mt-1 font-display text-3xl font-normal text-[#F4F2EE] sm:text-4xl">
-                      Recent Monographs
-                    </h2>
-                  </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectCreator(null)}
+                  className="inline-flex shrink-0 items-center gap-2 border border-white/[0.16] px-4 py-2.5 text-xs text-[#F4F2EE] transition-colors hover:border-[#C9A96E] hover:text-[#C9A96E] self-start md:self-auto whitespace-nowrap"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  All Creators Map
+                </button>
+              </div>
+            ) : (
+              <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h1 className="font-display text-3xl font-normal tracking-tight text-[#F4F2EE] sm:text-4xl">
+                    Explore spaces on the map
+                  </h1>
+                  <p className="mt-1 text-xs text-[#9A968F]">
+                    Select a creator below to view only their pinned projects on the globe.
+                  </p>
                 </div>
+                <p className="font-mono text-xs tabular-nums text-[#9A968F]">
+                  {allUsers.length} {allUsers.length === 1 ? 'creator' : 'creators'} ·{' '}
+                  {allProjects.length} {allProjects.length === 1 ? 'project' : 'projects'}
+                </p>
+              </div>
+            )}
 
-                <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-                  {filteredProjects.map((project, idx) => (
-                    <article
-                      key={project.id}
-                      className={`group flex flex-col ${
-                        idx === 0 && filteredProjects.length >= 4
-                          ? 'sm:col-span-2 lg:col-span-2'
-                          : ''
+            {/* Horizontal Behance-like creator selector strip */}
+            <div
+              role="tablist"
+              aria-label="Filter map by creator"
+              className="no-scrollbar mb-5 flex items-center gap-2 overflow-x-auto pb-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedUserId === null}
+                onClick={() => handleSelectCreator(null)}
+                className={`inline-flex shrink-0 items-center gap-2 border px-3.5 py-2 text-xs transition-colors whitespace-nowrap ${
+                  selectedUserId === null
+                    ? 'border-[#C9A96E] bg-[#C9A96E] font-medium text-[#080808]'
+                    : 'border-white/[0.12] bg-[#0F0F11] text-[#F4F2EE] hover:border-[#C9A96E]/60'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                All Creators
+              </button>
+
+              {allUsers.map((creator) => {
+                const active = selectedUserId === creator.id;
+                const count = allProjects.filter(
+                  (p) => p.userId === creator.id
+                ).length;
+                return (
+                  <button
+                    key={creator.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleSelectCreator(creator.id)}
+                    className={`inline-flex shrink-0 items-center gap-2.5 border py-1.5 pr-3.5 pl-1.5 text-xs transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-[#C9A96E] bg-[#1A1814] font-medium text-[#C9A96E]'
+                        : 'border-white/[0.1] bg-[#0F0F11] text-[#F4F2EE]/90 hover:border-white/30'
+                    }`}
+                  >
+                    <span className="h-6 w-6 shrink-0 overflow-hidden bg-[#18181A]">
+                      <ArchImage
+                        src={creator.avatarUrl ?? ''}
+                        alt=""
+                        fallbackTitle={creator.displayName.slice(0, 1)}
+                        className="h-full w-full"
+                      />
+                    </span>
+                    <span>{creator.displayName}</span>
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        active ? 'text-[#C9A96E]/80' : 'text-[#9A968F]'
                       }`}
                     >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Interactive World Map */}
+            <WorldAtlasMap
+              projects={visibleProjects}
+              selectedProjectId={selectedProjectId}
+              focusScopeKey={selectedUserId ?? 'all'}
+              onSelectProject={setSelectedProjectId}
+              onOpenMonograph={setLightboxProject}
+              onSelectCreator={handleSelectCreator}
+              className="h-[calc(100vh-290px)] min-h-[440px] max-h-[680px]"
+            />
+
+            {/* Synchronized FilterBar & Behance-style Project Grid */}
+            <div className="mt-10">
+              <FilterBar
+                filters={filters}
+                totalCount={visibleProjects.length}
+                onChange={setFilters}
+              />
+
+              {loadingCatalog ? (
+                <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="aspect-[4/3] animate-pulse bg-[#141416]" />
+                  ))}
+                </div>
+              ) : visibleProjects.length === 0 ? (
+                <div className="mt-10 border border-dashed border-white/[0.12] bg-[#0C0C0E] p-12 text-center">
+                  <Compass
+                    className="mx-auto mb-3 h-6 w-6 text-[#9A968F]"
+                    strokeWidth={1.3}
+                  />
+                  <h2 className="font-display text-2xl text-[#F4F2EE]">
+                    {selectedCreator
+                      ? `${selectedCreator.displayName} hasn't pinned any matching projects yet`
+                      : 'No matching projects'}
+                  </h2>
+                  <p className="mt-2 text-xs text-[#9A968F]">
+                    Try clearing your filters or return to all creators.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleResetToGlobalMap}
+                    className="mt-5 border border-white/15 px-4 py-2 text-xs text-[#C9A96E] hover:border-[#C9A96E]"
+                  >
+                    Show All Projects
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-8 grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+                  {visibleProjects.map((project) => (
+                    <article key={project.id} className="group flex flex-col">
                       <button
                         type="button"
                         onClick={() => setLightboxProject(project)}
-                        className={`relative w-full overflow-hidden border border-white/[0.08] bg-[#121214] text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9A96E] ${
-                          idx === 0 && filteredProjects.length >= 4
-                            ? 'aspect-[16/9]'
-                            : 'aspect-[4/3]'
-                        }`}
+                        className="relative aspect-[4/3] w-full overflow-hidden border border-white/[0.08] bg-[#121214] text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9A96E]"
                       >
                         <ArchImage
                           src={project.coverImageUrl}
@@ -501,34 +452,43 @@ function AtelierAtlasApp() {
                         />
                       </button>
 
-                      <div className="mt-4 flex items-start justify-between gap-4">
+                      <div className="mt-3.5 flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="text-xs text-[#9A968F]">
-                            {project.typology} · {project.city},{' '}
-                            {project.country} · {project.year}
+                            {project.typology} · {project.city}, {project.country} ·{' '}
+                            {project.year}
                           </p>
                           <button
                             type="button"
                             onClick={() => setLightboxProject(project)}
-                            className="mt-1 block text-left font-display text-2xl text-[#F4F2EE] transition-colors group-hover:text-[#C9A96E]"
+                            className="mt-0.5 block truncate text-left font-display text-2xl text-[#F4F2EE] transition-colors group-hover:text-[#C9A96E]"
                           >
                             {project.title}
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              handleOpenStudioById(project.studioId)
-                            }
-                            className="mt-0.5 text-xs text-[#9A968F] hover:text-[#F4F2EE]"
+                            onClick={() => handleSelectCreator(project.userId)}
+                            className="mt-1 inline-flex items-center gap-2 text-xs text-[#9A968F] transition-colors hover:text-[#F4F2EE]"
                           >
-                            {project.studioName}
+                            <span className="h-4 w-4 overflow-hidden bg-[#18181A]">
+                              <ArchImage
+                                src={project.authorAvatarUrl ?? ''}
+                                alt=""
+                                fallbackTitle={project.authorName.slice(0, 1)}
+                                className="h-full w-full"
+                              />
+                            </span>
+                            {project.authorName}
                           </button>
                         </div>
 
                         <button
                           type="button"
-                          onClick={() => handleLocateOnMap(project)}
-                          aria-label={`Locate ${project.title} on map`}
+                          onClick={() => {
+                            setSelectedProjectId(project.id);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          aria-label={`Focus ${project.title} on map`}
                           className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center border border-white/[0.12] text-[#9A968F] transition-colors hover:border-[#C9A96E] hover:text-[#C9A96E]"
                         >
                           <MapPin className="h-3.5 w-3.5" />
@@ -537,173 +497,148 @@ function AtelierAtlasApp() {
                     </article>
                   ))}
                 </div>
-              </section>
-            </>
-          )}
-
-          {/* FULLSCREEN WORLD MAP VIEW */}
-          {activeView === 'map' && (
-            <section className="py-8">
-              <div className="mb-5">
-                <p className="text-xs text-[#C9A96E]">Global Discovery</p>
-                <h1 className="mt-1 font-display text-3xl font-normal text-[#F4F2EE] sm:text-4xl">
-                  World Architecture Map
-                </h1>
-              </div>
-
-              <FilterBar
-                filters={filters}
-                totalCount={filteredProjects.length}
-                onChange={setFilters}
-              />
-
-              <div className="mt-6">
-                <WorldAtlasMap
-                  projects={filteredProjects}
-                  selectedProjectId={selectedProjectId}
-                  onSelectProject={setSelectedProjectId}
-                  onOpenMonograph={setLightboxProject}
-                  className="h-[calc(100vh-260px)] min-h-[520px]"
-                />
-              </div>
-            </section>
-          )}
-
-          {/* ARCHITECTS DIRECTORY VIEW */}
-          {activeView === 'architects' && (
-            <section className="py-12">
-              <div className="border-b border-white/[0.09] pb-8">
-                <p className="text-xs text-[#C9A96E]">Collective Directory</p>
-                <h1 className="mt-2 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
-                  Partner Architects &amp; Studios
-                </h1>
-                <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#9A968F]">
-                  Independent practices contributing completed residential, hospitality, cultural, and retail spaces across the globe.
-                </p>
-              </div>
-
-              <div className="mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-                {allStudios.map((studio) => {
-                  const count = allProjects.filter(
-                    (p) => p.studioId === studio.id
-                  ).length;
-                  return (
-                    <button
-                      key={studio.id}
-                      type="button"
-                      onClick={() => setActiveStudioModal(studio)}
-                      className="group flex flex-col border border-white/[0.09] bg-[#0F0F11] p-6 text-left transition-colors hover:border-[#C9A96E]/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9A96E]"
-                    >
-                      <div className="flex items-start gap-4">
-                        <div className="h-20 w-20 shrink-0 overflow-hidden border border-white/[0.1] bg-[#161618]">
-                          <ArchImage
-                            src={studio.avatarUrl ?? ''}
-                            alt={studio.studioName}
-                            fallbackTitle={studio.studioName.slice(0, 2)}
-                            className="h-full w-full"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-[11px] text-[#9A968F]">
-                            {studio.discipline} · {studio.city}
-                          </p>
-                          <h2 className="mt-1 font-display text-2xl text-[#F4F2EE] transition-colors group-hover:text-[#C9A96E]">
-                            {studio.studioName}
-                          </h2>
-                          <p className="mt-0.5 text-xs text-[#9A968F]">
-                            {studio.leadArchitect}
-                          </p>
-                        </div>
-                      </div>
-
-                      <p className="mt-5 line-clamp-3 text-sm leading-relaxed text-[#9A968F]">
-                        {studio.bio}
-                      </p>
-
-                      <div className="mt-auto flex items-center justify-between border-t border-white/[0.08] pt-4 text-xs">
-                        <span className="font-mono tabular-nums text-[#9A968F]">
-                          {count} {count === 1 ? 'work' : 'works'}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[#C9A96E]">
-                          View Profile
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* ARCHITECT STUDIO PORTAL */}
-          {activeView === 'studio' && (
-            <StudioWorkspace
-              user={user}
-              authReady={authReady}
-              studio={myStudio}
-              myProjects={myProjects}
-              onLogin={handleLogin}
-              onRegister={handleRegister}
-              onSignOut={handleSignOut}
-              onStudioSaved={handleStudioSaved}
-              onProjectSaved={handleProjectSaved}
-              onProjectDeleted={handleProjectDeleted}
-              onToast={showToast}
-              autoOpenProjectForm={autoOpenProjectForm}
-              onConsumeAutoOpen={() => setAutoOpenProjectForm(false)}
-            />
-          )}
-        </main>
-
-        {/* Quiet architectural footer */}
-        <footer className="mt-16 border-t border-white/[0.09] bg-[#060607]">
-          <div className="mx-auto flex max-w-[1440px] flex-col gap-4 px-5 py-8 text-xs text-[#9A968F] sm:flex-row sm:items-center sm:justify-between sm:px-8">
-            <p className="font-display text-lg text-[#F4F2EE]">Atelier Atlas</p>
-            <p>
-              Global Interior Architecture Collective ·{' '}
-              <button
-                type="button"
-                onClick={() => setActiveView('studio')}
-                className="text-[#C9A96E] hover:text-[#F4F2EE]"
-              >
-                Submit a Space
-              </button>
-            </p>
-          </div>
-        </footer>
-
-        {/* Fullscreen Project Monograph Lightbox */}
-        <MonographLightbox
-          project={lightboxProject}
-          studio={lightboxStudio}
-          onClose={() => setLightboxProject(null)}
-          onOpenStudio={handleOpenStudioById}
-          onLocateOnMap={handleLocateOnMap}
-        />
-
-        {/* Architect Studio Profile Modal */}
-        <StudioModal
-          studio={activeStudioModal}
-          projects={allProjects}
-          onClose={() => setActiveStudioModal(null)}
-          onOpenMonograph={setLightboxProject}
-        />
-
-        {/* Subtle toast confirmation */}
-        {toast && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`fixed right-6 bottom-6 z-50 border px-4 py-3 text-xs shadow-2xl ${
-              toast.tone === 'error'
-                ? 'border-red-400/40 bg-[#1B1112] text-red-200'
-                : 'border-[#C9A96E]/50 bg-[#121214] text-[#F4F2EE]'
-            }`}
-          >
-            {toast.message}
-          </div>
+              )}
+            </div>
+          </section>
         )}
+
+        {/* CREATORS DIRECTORY: Pick any user to open their personal globe */}
+        {activeView === 'creators' && (
+          <section className="py-10">
+            <div className="border-b border-white/[0.09] pb-8">
+              <p className="text-xs text-[#C9A96E]">Community Directory</p>
+              <h1 className="mt-2 font-display text-4xl font-normal text-[#F4F2EE] sm:text-5xl">
+                Creators &amp; Their Maps
+              </h1>
+              <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#9A968F]">
+                Select any creator below to open their profile and inspect only their pinned projects on the world map.
+              </p>
+            </div>
+
+            <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {allUsers.map((creator) => {
+                const count = allProjects.filter(
+                  (p) => p.userId === creator.id
+                ).length;
+                const loc = [creator.city, creator.country]
+                  .filter(Boolean)
+                  .join(', ');
+                return (
+                  <button
+                    key={creator.id}
+                    type="button"
+                    onClick={() => handleSelectCreator(creator.id)}
+                    className="group flex flex-col border border-white/[0.09] bg-[#0F0F11] p-6 text-left transition-colors hover:border-[#C9A96E]/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9A96E]"
+                  >
+                    <div className="flex items-start gap-4">
+                      <div className="h-20 w-20 shrink-0 overflow-hidden border border-white/[0.1] bg-[#161618]">
+                        <ArchImage
+                          src={creator.avatarUrl ?? ''}
+                          alt={creator.displayName}
+                          fallbackTitle={creator.displayName.slice(0, 2)}
+                          className="h-full w-full"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-[#9A968F]">
+                          {creator.discipline}
+                          {loc ? ` · ${loc}` : ''}
+                        </p>
+                        <h2 className="mt-1 font-display text-2xl text-[#F4F2EE] transition-colors group-hover:text-[#C9A96E]">
+                          {creator.displayName}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-[#9A968F]">
+                          @{creator.username}
+                        </p>
+                      </div>
+                    </div>
+
+                    {creator.bio && (
+                      <p className="mt-5 line-clamp-3 text-sm leading-relaxed text-[#9A968F]">
+                        {creator.bio}
+                      </p>
+                    )}
+
+                    <div className="mt-auto flex items-center justify-between border-t border-white/[0.08] pt-4 text-xs">
+                      <span className="font-mono tabular-nums text-[#9A968F]">
+                        {count} {count === 1 ? 'project' : 'projects'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[#C9A96E]">
+                        Open User&apos;s Map
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* MY PROFILE & PROJECT MANAGEMENT */}
+        {activeView === 'profile' && (
+          <CreatorWorkspace
+            user={user}
+            myProjects={myProjects}
+            onLogin={handleLogin}
+            onRegister={handleRegister}
+            onSignOut={handleSignOut}
+            onProfileSaved={handleProfileSaved}
+            onProjectSaved={handleProjectSaved}
+            onProjectDeleted={handleProjectDeleted}
+            onViewMyPublicMap={() => {
+              if (user) {
+                void refreshPublicCatalog();
+                handleSelectCreator(user.id);
+              }
+            }}
+            onToast={showToast}
+            autoOpenProjectForm={autoOpenProjectForm}
+            onConsumeAutoOpen={() => setAutoOpenProjectForm(false)}
+          />
+        )}
+      </main>
+
+      {/* Quiet footer */}
+      <footer className="mt-16 border-t border-white/[0.09] bg-[#060607]">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-4 px-5 py-8 text-xs text-[#9A968F] sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <p className="font-display text-lg text-[#F4F2EE]">Atelier Atlas</p>
+          <p>
+            Global portfolio map ·{' '}
+            <button
+              type="button"
+              onClick={() => setActiveView('profile')}
+              className="text-[#C9A96E] hover:text-[#F4F2EE]"
+            >
+              {user ? 'Manage Your Projects' : 'Create Your Map'}
+            </button>
+          </p>
+        </div>
+      </footer>
+
+      {/* Project Lightbox */}
+      <MonographLightbox
+        project={lightboxProject}
+        author={lightboxAuthor}
+        onClose={() => setLightboxProject(null)}
+        onViewCreatorMap={(userId) => handleSelectCreator(userId)}
+        onLocateOnMap={handleLocateOnMap}
+      />
+
+      {/* Toast confirmation */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed right-6 bottom-6 z-50 border px-4 py-3 text-xs shadow-2xl ${
+            toast.tone === 'error'
+              ? 'border-red-400/40 bg-[#1B1112] text-red-200'
+              : 'border-[#C9A96E]/50 bg-[#121214] text-[#F4F2EE]'
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }
