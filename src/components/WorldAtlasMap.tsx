@@ -72,7 +72,7 @@ export function WorldAtlasMap({
     onSelectRef.current = onSelectProject;
   });
 
-  // Initialize Leaflet map once with free dark CARTO Dark Matter tiles
+  // Initialize Leaflet map once with free key-less Esri World Dark Gray Base tiles
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
@@ -86,12 +86,12 @@ export function WorldAtlasMap({
     });
 
     L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
       {
         attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">CARTO</a>',
-        subdomains: 'abcd',
-        maxZoom: 20,
+          'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener noreferrer">Esri</a> &mdash; Esri, DeLorme, NAVTEQ, OpenStreetMap contributors',
+        maxNativeZoom: 16,
+        maxZoom: 18,
       }
     ).addTo(map);
 
